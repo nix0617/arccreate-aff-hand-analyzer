@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "arccreate-aff-hand-analyzer"
+version = "0.1.0"
+description = "ArcCreate .aff dual-mode handing analyzer, charter audit advisor, and ML feature extractor"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.0",
+    "click>=8.0",
+]
+
+[project.scripts]
+aff-hand-analyzer = "aff_hand_analyzer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
