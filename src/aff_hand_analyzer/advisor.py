@@ -194,6 +194,16 @@ def _extract_local_subchart(
     )
 
 
+_FINGER_ROLE_ZH: dict[FingerId, str] = {
+    FingerId.L1: "L1 左食指",
+    FingerId.R1: "R1 右食指",
+    FingerId.L2: "L2 左大拇指",
+    FingerId.R2: "R2 右大拇指",
+    FingerId.L3: "L3 左中指",
+    FingerId.R3: "R3 右中指",
+}
+
+
 def detect_audit_issues(
     chart: AffChart,
     beat_grid: BeatGrid,
@@ -279,6 +289,24 @@ def detect_audit_issues(
                 )
 
         # B. Multi-finger exception classification (UNINTENDED vs INTENTIONAL)
+        if na.handover_finger is not None:
+            ho_t = na.handover_timing or na.timing
+            raw_flags.append(
+                (
+                    IssueCategory.INTENTIONAL_MULTIFINGER,
+                    IssueSeverity.INFO,
+                    ho_t,
+                    na.end_timing,
+                    na.note_id,
+                    na.source_line,
+                    cb,
+                    (
+                        f"Hold 中途換指技巧：{_FINGER_ROLE_ZH[na.finger]} 起手按住地面 Hold，"
+                        f"中途於 {ho_t}ms 由 {_FINGER_ROLE_ZH[na.handover_finger]} 同時接替按住，"
+                        "讓食指鬆開上移擊打天鍵。"
+                    ),
+                )
+            )
         if na.is_multifinger:
             ending_soon_hold = next(
                 (
@@ -288,7 +316,11 @@ def detect_audit_issues(
                 ),
                 None,
             )
-            if ending_soon_hold is not None:
+            if (
+                ending_soon_hold is not None
+                and na.finger not in (FingerId.L1, FingerId.R1)
+                and ((ending_soon_hold.end_timing - na.timing) <= 65 or na.ny < 0.20)
+            ):
                 ov_ms = ending_soon_hold.end_timing - na.timing
                 raw_flags.append(
                     (
@@ -300,7 +332,7 @@ def detect_audit_issues(
                         na.source_line,
                         cb,
                         (
-                            f"疑為非預期多指（{na.concurrent_fingers} 指並行，啟用 {na.finger.value}）："
+                            f"疑為非預期多指（{na.concurrent_fingers} 指並行，啟用 {_FINGER_ROLE_ZH[na.finger]}）："
                             f"長押 (行 {ending_soon_hold.line}) 尾端僅比此鍵晚 {ov_ms}ms 結束，"
                             "容易在雙指遊玩時被迫出第 3 指或斷尾。"
                         ),
@@ -309,6 +341,16 @@ def detect_audit_issues(
             else:
                 sev = IssueSeverity.WARNING if (na.concurrent_fingers >= 4 or cb.hand_span >= 4.0) else IssueSeverity.INFO
                 span_note = "，且同手張距偏大" if cb.hand_span >= 4.0 else ""
+                if na.finger in (FingerId.L1, FingerId.R1):
+                    msg = (
+                        f"Hold 中途換指多指配置（{na.concurrent_fingers} 指並行）："
+                        f"大拇指（L2/R2）中途接替按住地面 Hold，釋放 {_FINGER_ROLE_ZH[na.finger]} 上移擊打天鍵{span_note}。"
+                    )
+                else:
+                    msg = (
+                        f"多指天地分工（{na.concurrent_fingers} 指並行）："
+                        f"食指（L1/R1）優先負責天鍵／高軌蛇，啟用 {_FINGER_ROLE_ZH[na.finger]} 負責地鍵／Hold／低位音符{span_note}。"
+                    )
                 raw_flags.append(
                     (
                         IssueCategory.INTENTIONAL_MULTIFINGER,
@@ -318,7 +360,7 @@ def detect_audit_issues(
                         na.note_id,
                         na.source_line,
                         cb,
-                        f"多指例外配置：此處需 {na.concurrent_fingers} 指並行（啟用輔助指 {na.finger.value}）{span_note}。",
+                        msg,
                     )
                 )
 
@@ -481,7 +523,7 @@ def detect_audit_issues(
         div_notes: list[NoteAssignment] = []
         for c_na in cp.ordered_assignments:
             p_na = pp.assignments.get(c_na.note_id)
-            if p_na is not None and c_na.hand != p_na.hand:
+            if p_na is not None and c_na.hand != p_na.hand and not (c_na.is_ambiguous and not p_na.is_multifinger):
                 div_notes.append(c_na)
 
         win_div: list[NoteAssignment] = []
@@ -580,11 +622,20 @@ def generate_counterfactual_suggestions(
 
     player_main = player_paths[0] if player_paths else None
 
-    for issue in issues:
-        if issue.category in (
+    actionable = [
+        iss
+        for iss in issues
+        if iss.category
+        not in (
             IssueCategory.JUDGEMENT_MODIFIER_NOTICE,
             IssueCategory.MINE_COLLISION_RISK,
-        ):
+        )
+    ]
+    actionable.sort(key=lambda i: (0 if i.severity == IssueSeverity.ERROR else 1, -i.cost_spike))
+    target_issue_ids = {i.issue_id for i in actionable[:24]}
+
+    for issue in issues:
+        if issue.issue_id not in target_issue_ids:
             continue
 
         win_start = issue.start_timing - 1500
@@ -821,25 +872,26 @@ def generate_counterfactual_suggestions(
                         # Identify first diverging hand near issue
                         diff_desc = "調整部分鍵位手序或非常規色蛇搶接"
                         diff_line = issue.line_numbers[0] if issue.line_numbers else None
+                        action = "flip_lead_hand"
                         for c_na in base_c_paths[0].ordered_assignments:
                             p_na = p_local[0].assignments.get(c_na.note_id)
                             if (
                                 p_na is not None
-                                and c_na.hand != p_na.hand
+                                and (c_na.hand != p_na.hand or (p_na.is_multifinger and not c_na.is_multifinger))
                                 and issue.start_timing - 450 <= c_na.timing <= issue.end_timing + 150
                             ):
                                 h_zh = "左手" if p_na.hand == HandSide.L else "右手"
-                                if c_na.note_kind == "arc_chain" and c_na.arc_color in (0, 1):
+                                if p_na.is_multifinger and not c_na.is_multifinger:
+                                    diff_desc = f"在 {beat_grid.format_timestamp(c_na.timing)} (行 {c_na.source_line}) 啟用輔助指 {p_na.finger.value} 協助點按以減少單手爆發與位移"
+                                    action = "tactical_multifinger"
+                                elif c_na.note_kind == "arc_chain" and c_na.arc_color in (0, 1):
                                     diff_desc = f"在 {beat_grid.format_timestamp(c_na.timing)} 改由{h_zh}反色搶接{_color_label_zh(c_na.arc_color)}"
+                                    action = "cross_color_grab"
                                 else:
                                     diff_desc = f"在 {beat_grid.format_timestamp(c_na.timing)} (行 {c_na.source_line}) 改由{h_zh}起手承接"
+                                    action = "flip_lead_hand"
                                 diff_line = c_na.source_line
                                 break
-                        action = (
-                            "cross_color_grab"
-                            if "反色搶接" in diff_desc
-                            else "flip_lead_hand"
-                        )
                         candidates.append(
                             Suggestion(
                                 target="player",

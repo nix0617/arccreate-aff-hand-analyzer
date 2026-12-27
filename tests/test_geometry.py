@@ -97,8 +97,72 @@ arc(500,1000,1.00,1.00,s,1.00,1.00,0,none,false);
 
         dist, peak_vel = chain_segment_travel(ch, 450, 550, chart.timing_groups)
         self.assertAlmostEqual(dist, 2.0, places=3)
-        # 2.0 lanes over 35ms slam effective impulse window -> ~57.14 lanes/s
-        self.assertGreater(peak_vel, 50.0)
+        # 2.0 lanes over 95ms slam effective impulse window -> ~21.05 lanes/s
+        self.assertGreater(peak_vel, 18.0)
+
+    def test_slam_1ms_rounding_stitch_and_bar_wrap(self) -> None:
+        aff = """AudioOffset:0
+-
+timing(0,180.00,4.00);
+arc(35333,35417,0.00,0.13,s,1.00,1.00,0,none,false);
+arc(35417,35417,0.13,0.38,s,1.00,0.50,0,none,false);
+arc(35416,35499,0.38,0.50,s,0.50,0.50,0,none,false);
+"""
+        chart = parse_aff(aff)
+        chains = build_arc_chains(chart)
+        self.assertEqual(len(chains), 1)
+        self.assertEqual(len(chains[0].segments), 3)
+
+        # At 180 BPM, 1 beat = 333.333ms; 124000ms = 372 beats -> Bar 94, Beat 1.00 (never Beat 5.00)
+        bg = BeatGrid(chart)
+        bar, beat_in_bar, _ = bg.time_to_bar_beat(124000)
+        self.assertEqual(bar, 94)
+        self.assertAlmostEqual(beat_in_bar, 1.0)
+        self.assertNotIn("Beat 5.00", bg.format_bar_beat(124000))
+
+    def test_hold_through_broken_arc_stitching_and_gap_interpolation(self) -> None:
+        aff = """AudioOffset:0
+-
+timing(0,180.00,4.00);
+arc(106750,106792,0.79,0.79,s,0.96,0.96,1,none,false);
+arc(106834,106875,1.03,1.03,s,0.85,0.85,1,none,false);
+arc(106917,106959,1.19,1.19,s,0.69,0.69,1,none,false);
+arc(107000,107042,1.25,1.25,s,0.50,0.50,1,none,false);
+arc(107083,107125,1.19,1.19,s,0.31,0.31,1,none,false);
+arc(107167,107208,1.03,1.03,s,0.15,0.15,1,none,false);
+arc(107250,107292,0.79,0.79,s,0.04,0.04,1,none,false);
+arc(107333,107375,0.50,0.50,s,0.00,0.00,1,none,false);
+arc(107416,107458,0.21,0.21,s,0.04,0.04,1,none,false);
+arc(107500,107541,-0.03,-0.03,s,0.15,0.15,1,none,false);
+arc(107583,107625,-0.19,-0.19,s,0.31,0.31,1,none,false);
+arc(107666,107708,-0.25,-0.25,s,0.50,0.50,1,none,false);
+arc(107749,107791,-0.19,-0.19,s,0.69,0.69,1,none,false);
+arc(107833,107874,-0.03,-0.03,s,0.85,0.85,1,none,false);
+arc(107916,107958,0.21,0.21,s,0.96,0.96,1,none,false);
+arc(108000,108500,0.50,1.25,sisi,1.00,0.00,1,none,false);
+arc(108584,108900,1.25,1.00,s,1.00,1.00,1,none,false);
+"""
+        chart = parse_aff(aff)
+        chains = build_arc_chains(chart)
+        # 15 dashed red segments + 108000..108500 stitch into 1 chain; separate jump-arc (gap=84ms, dy=1.0) stays separate
+        self.assertEqual(len(chains), 2)
+        dashed_chain = chains[0]
+        self.assertEqual(dashed_chain.start_timing, 106750)
+        self.assertEqual(dashed_chain.end_timing, 108500)
+        self.assertEqual(len(dashed_chain.segments), 16)
+        self.assertEqual(chains[1].start_timing, 108584)
+
+        # Midpoint of stitched gap between (106792, arc_x=0.79) and (106834, arc_x=1.03)
+        p_start = arc_xy_to_nxy(0.79, 0.96)
+        p_end = arc_xy_to_nxy(1.03, 0.85)
+        p_mid = chain_position_at(dashed_chain, 106813, chart.timing_groups)
+        self.assertAlmostEqual(p_mid[0], (p_start[0] + p_end[0]) * 0.5, places=3)
+        self.assertAlmostEqual(p_mid[1], (p_start[1] + p_end[1]) * 0.5, places=3)
+
+        # Travel across a stitched gap reports positive distance & velocity
+        dist, peak_vel = chain_segment_travel(dashed_chain, 106792, 106834, chart.timing_groups)
+        self.assertGreater(dist, 0.4)
+        self.assertGreater(peak_vel, 8.0)
 
 
 if __name__ == "__main__":

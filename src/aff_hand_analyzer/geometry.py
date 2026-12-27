@@ -20,7 +20,7 @@ ARC_Y1 = 5.5
 HALF_PI = 1.5707963267948966
 
 # Minimum effective impulse window for 0ms right-angle slam arcs (ms)
-SLAM_EFFECTIVE_MS = 35.0
+SLAM_EFFECTIVE_MS = 95.0
 
 
 # ---------------------------------------------------------------------------
@@ -243,6 +243,9 @@ class BeatGrid:
             bars_in_seg = int(math.floor(delta_beats / divisor))
             bar_1based = max(1, seg.start_bar + bars_in_seg + 1)
             beat_in_bar = (delta_beats - bars_in_seg * divisor) + 1.0
+        if beat_in_bar >= divisor + 1.0 - 0.005:
+            bar_1based += 1
+            beat_in_bar = 1.0
         return (bar_1based, round(beat_in_bar, 3), round(cum_beats, 4))
 
     def format_timestamp(self, t_ms: int) -> str:
@@ -268,6 +271,8 @@ def build_arc_chains(
     *,
     time_tol_ms: int = 2,
     coord_tol: float = 0.025,
+    broken_gap_ms: int = 75,
+    broken_coord_tol: float = 0.35,
 ) -> list[ArcChain]:
     """Link consecutive solid Arc segments of the same color into continuous ArcChains."""
     solid_arcs: list[ArcNote] = []
@@ -281,10 +286,12 @@ def build_arc_chains(
             continue
         solid_arcs.append(arc)
 
-    solid_arcs.sort(key=lambda a: (a.timing, a.end_timing, a.line, a.note_id))
+    # Process 0ms slam segments before positive-duration segments at the same timestamp
+    solid_arcs.sort(
+        key=lambda a: (a.timing, 0 if a.end_timing == a.timing else 1, a.end_timing, a.line, a.note_id)
+    )
 
     chains: list[ArcChain] = []
-    # Keep index of open chain tails for quick lookup
     for arc in solid_arcs:
         best_chain: ArcChain | None = None
         best_key: tuple[int, int, float] | None = None  # (cross_tg_flag, dt, spatial_err)
@@ -293,9 +300,7 @@ def build_arc_chains(
                 continue
             tail = chain.segments[-1]
             dt = arc.timing - tail.end_timing
-            if dt > time_tol_ms:
-                continue
-            if dt < -time_tol_ms:
+            if dt > time_tol_ms or dt < -time_tol_ms:
                 continue
             dx = abs(arc.x_start - tail.x_end)
             dy = abs(arc.y_start - tail.y_end)
@@ -332,6 +337,93 @@ def build_arc_chains(
                 )
             )
 
+    # Post-pass stitching to absorb 1ms integer rounding around 0ms slams (e.g. 35417 -> 35416)
+    merged = True
+    while merged:
+        merged = False
+        chains.sort(key=lambda c: (c.start_timing, c.end_timing, c.chain_id))
+        i = 0
+        while i < len(chains):
+            a = chains[i]
+            tail_a = a.segments[-1]
+            j = i + 1
+            while j < len(chains):
+                b = chains[j]
+                if b.start_timing > a.end_timing + time_tol_ms:
+                    break
+                if (
+                    a.color == b.color
+                    and abs(b.start_timing - a.end_timing) <= time_tol_ms
+                    and abs(b.segments[0].x_start - tail_a.x_end) <= coord_tol
+                    and abs(b.segments[0].y_start - tail_a.y_end) <= coord_tol
+                ):
+                    a.segments.extend(b.segments)
+                    a.segment_ids.extend(b.segment_ids)
+                    a.lines.extend(b.lines)
+                    a.end_timing = max(a.end_timing, b.end_timing)
+                    for seg in b.segments:
+                        seg.chain_id = a.chain_id
+                    chains.pop(j)
+                    merged = True
+                    tail_a = a.segments[-1]
+                    continue
+                j += 1
+            i += 1
+
+    # Second post-pass: stitch hold-through broken arcs (斷arc) of the same color & timinggroup
+    # when a single finger can stay pressed and slide across a short gap without conflicting arcs.
+    if broken_gap_ms > time_tol_ms:
+        merged = True
+        while merged:
+            merged = False
+            chains.sort(key=lambda c: (c.start_timing, c.end_timing, c.chain_id))
+            i = 0
+            while i < len(chains):
+                a = chains[i]
+                tail_a = a.segments[-1]
+                best_j: int | None = None
+                best_key_gap: tuple[float, int] | None = None
+                j = i + 1
+                while j < len(chains):
+                    b = chains[j]
+                    gap = b.start_timing - a.end_timing
+                    if gap > broken_gap_ms:
+                        break
+                    if (
+                        a.color == b.color
+                        and a.timing_group == b.timing_group
+                        and gap > time_tol_ms
+                    ):
+                        dx = abs(b.segments[0].x_start - tail_a.x_end)
+                        dy = abs(b.segments[0].y_start - tail_a.y_end)
+                        if dx <= broken_coord_tol and dy <= broken_coord_tol:
+                            has_overlap = any(
+                                other is not a
+                                and other is not b
+                                and other.color == a.color
+                                and other.timing_group == a.timing_group
+                                and other.start_timing < b.start_timing
+                                and other.end_timing > a.end_timing
+                                for other in chains
+                            )
+                            if not has_overlap:
+                                cand_key_gap = (math.hypot(dx, dy), gap)
+                                if best_key_gap is None or cand_key_gap < best_key_gap:
+                                    best_key_gap = cand_key_gap
+                                    best_j = j
+                    j += 1
+                if best_j is not None:
+                    b = chains.pop(best_j)
+                    a.segments.extend(b.segments)
+                    a.segment_ids.extend(b.segment_ids)
+                    a.lines.extend(b.lines)
+                    a.end_timing = max(a.end_timing, b.end_timing)
+                    for seg in b.segments:
+                        seg.chain_id = a.chain_id
+                    merged = True
+                    continue
+                i += 1
+
     chains.sort(key=lambda c: (c.start_timing, c.end_timing, c.chain_id))
     return chains
 
@@ -352,13 +444,19 @@ def chain_position_at(
         return arc_xy_to_nxy(seg.x_start, seg.y_start, grp)
 
     chosen = segs[-1]
-    for seg in segs:
+    for idx, seg in enumerate(segs):
         if seg.timing <= t_ms <= seg.end_timing:
             chosen = seg
             # If this is a 0ms slam segment, keep scanning to prefer the outgoing segment at exact t_ms
             if seg.end_timing > seg.timing:
                 break
         elif seg.timing > t_ms:
+            if idx > 0 and segs[idx - 1].end_timing < t_ms:
+                prev_seg = segs[idx - 1]
+                p0 = arc_xy_to_nxy(prev_seg.x_end, prev_seg.y_end, timing_groups.get(prev_seg.timing_group))
+                p1 = arc_xy_to_nxy(seg.x_start, seg.y_start, timing_groups.get(seg.timing_group))
+                u = (t_ms - prev_seg.end_timing) / (seg.timing - prev_seg.end_timing)
+                return (p0[0] + (p1[0] - p0[0]) * u, p0[1] + (p1[1] - p0[1]) * u)
             break
         else:
             chosen = seg
@@ -415,5 +513,26 @@ def chain_segment_travel(
                 if v > peak_vel:
                     peak_vel = v
                 prev_xy = cur_xy
+
+    segs = chain.segments
+    for idx in range(len(segs) - 1):
+        sa, sb = segs[idx], segs[idx + 1]
+        if sb.timing <= sa.end_timing:
+            continue
+        g0, g1 = float(sa.end_timing), float(sb.timing)
+        if g1 < t0_ms or g0 > t1_ms:
+            continue
+        a_t = max(g0, float(t0_ms))
+        b_t = min(g1, float(t1_ms))
+        if b_t <= a_t:
+            continue
+        p0 = arc_xy_to_nxy(sa.x_end, sa.y_end, timing_groups.get(sa.timing_group))
+        p1 = arc_xy_to_nxy(sb.x_start, sb.y_start, timing_groups.get(sb.timing_group))
+        frac = (b_t - a_t) / (g1 - g0)
+        d = math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * frac
+        total_dist += d
+        v = d / (max(b_t - a_t, 5.0) / 1000.0)
+        if v > peak_vel:
+            peak_vel = v
 
     return (total_dist, peak_vel)

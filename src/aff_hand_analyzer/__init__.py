@@ -49,7 +49,7 @@ def analyze_aff(
     mode: SolverMode | str = "both",
     device: DeviceProfile | str = DeviceProfile.TABLET_INDEX,
     top_k: int = 3,
-    beam_width: int = 16,
+    beam_width: int = 24,
     enable_suggestions: bool = True,
 ) -> AnalysisReport:
     """Parse (if needed) and analyze an ArcCreate .aff chart."""

@@ -102,12 +102,17 @@ def compute_chart_summary(
     else:
         arc_compliance = 1.0
 
+    ambig_ratio = (
+        sum(1 for n in ordered if n.is_ambiguous) / len(ordered) if ordered else 0.0
+    )
+
     alignment: float | None = None
     if player_path is not None and ordered:
         matched = sum(
             1
             for n in ordered
-            if (pn := player_path.assignments.get(n.note_id)) is not None and pn.hand == n.hand
+            if (pn := player_path.assignments.get(n.note_id)) is not None
+            and (pn.hand == n.hand or (n.is_ambiguous and not pn.is_multifinger))
         )
         alignment = round(matched / len(ordered), 4)
 
@@ -118,16 +123,17 @@ def compute_chart_summary(
 
     issue_counts = dict(Counter(iss.category.value for iss in issues))
 
-    # Calibrated 0..100 flow quality score
+    # Calibrated 0..100 flow quality score (length-normalized for full-length charts)
     penalty = 0.0
     penalty += (1.0 - arc_compliance) * 30.0
     penalty += min(ergo_p95 * 1.15, 35.0)
     penalty += min(ergo_max * 0.25, 15.0)
-    for iss in issues:
-        if iss.severity.value == "error":
-            penalty += 8.0
-        elif iss.severity.value == "warning":
-            penalty += 3.0
+    issue_pts = sum(
+        8.0 if iss.severity.value == "error" else (3.0 if iss.severity.value == "warning" else 0.0)
+        for iss in issues
+    )
+    norm_factor = max(len(ordered) / 40.0, 1.0)
+    penalty += min((issue_pts / norm_factor) * 1.5, 45.0)
     if alignment is not None:
         penalty += (1.0 - alignment) * 12.0
     flow_score = round(max(0.0, min(100.0, 100.0 - penalty)), 1)
@@ -150,6 +156,7 @@ def compute_chart_summary(
         crosshand_ratio=round(cross_ratio, 4),
         multifinger_ratio=round(mf_ratio, 4),
         arc_color_compliance_rate=round(arc_compliance, 4),
+        ambiguous_note_ratio=round(ambig_ratio, 4),
         charter_player_alignment_rate=alignment,
         ergonomic_cost_mean=round(ergo_mean, 4),
         ergonomic_cost_p95=round(ergo_p95, 4),
@@ -256,6 +263,9 @@ def extract_ml_records(
                 crosshand_depth=na.crosshand_depth,
                 finger_velocity=na.finger_velocity,
                 is_alternating=na.is_alternating,
+                is_ambiguous=na.is_ambiguous,
+                handover_finger=na.handover_finger,
+                handover_timing=na.handover_timing,
                 cost_movement=round(cb.movement, 4),
                 cost_jack=round(cb.jack, 4),
                 cost_crosshand=round(cb.crosshand, 4),

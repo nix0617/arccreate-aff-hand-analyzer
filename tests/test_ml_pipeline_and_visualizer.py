@@ -132,6 +132,11 @@ class TestMLPipelineAndVisualizer(unittest.TestCase):
         self.assertIn("jumpToIssue(", page)
         self.assertIn('id="view-charter"', page)
         self.assertIn('id="view-player"', page)
+        self.assertIn('"end_ms"', page)
+        self.assertIn('"cpts"', page)
+        self.assertIn("rng-hand-size", page)
+        self.assertIn("rng-hand-alpha", page)
+        self.assertIn("btn-rb", page)
 
         with tempfile.TemporaryDirectory() as td:
             out_svg = Path(td) / "preview.svg"

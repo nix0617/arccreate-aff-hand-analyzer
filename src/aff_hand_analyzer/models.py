@@ -333,6 +333,9 @@ class NoteAssignment(BaseModel):
     crosshand_depth: float = 0.0
     finger_velocity: float = 0.0
     is_alternating: bool = False
+    is_ambiguous: bool = False
+    handover_finger: FingerId | None = None
+    handover_timing: int | None = None
     arc_color: int | None = None
     chain_id: str | None = None
     cost: CostBreakdown = Field(default_factory=CostBreakdown)
@@ -357,6 +360,8 @@ class Suggestion(BaseModel):
         "trim_hold_tail",
         "flip_lead_hand",
         "cross_color_grab",
+        "early_release",
+        "tactical_multifinger",
     ]
     summary_zh: str
     aff_line: int | None = None
@@ -421,6 +426,9 @@ class MLNoteRecord(BaseModel):
     crosshand_depth: float
     finger_velocity: float
     is_alternating: bool
+    is_ambiguous: bool = False
+    handover_finger: FingerId | None = None
+    handover_timing: int | None = None
     cost_movement: float
     cost_jack: float
     cost_crosshand: float
@@ -455,6 +463,7 @@ class MLChartSummary(BaseModel):
     crosshand_ratio: float
     multifinger_ratio: float
     arc_color_compliance_rate: float
+    ambiguous_note_ratio: float = 0.0
     charter_player_alignment_rate: float | None = None
     ergonomic_cost_mean: float
     ergonomic_cost_p95: float
