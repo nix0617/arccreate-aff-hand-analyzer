@@ -291,6 +291,18 @@ def detect_audit_issues(
         # B. Multi-finger exception classification (UNINTENDED vs INTENTIONAL)
         if na.handover_finger is not None:
             ho_t = na.handover_timing or na.timing
+            if na.handover_finger in (FingerId.L1, FingerId.R1):
+                ho_msg = (
+                    f"Hold 中途換手接替：{_FINGER_ROLE_ZH[na.finger]} 起手按住地面 Hold，"
+                    f"中途於 {ho_t}ms 改由 {_FINGER_ROLE_ZH[na.handover_finger]} 接替按住，"
+                    f"讓 {_FINGER_ROLE_ZH[na.finger]} 順手承接後續同側長押。"
+                )
+            else:
+                ho_msg = (
+                    f"Hold 中途換指技巧：{_FINGER_ROLE_ZH[na.finger]} 起手按住地面 Hold，"
+                    f"中途於 {ho_t}ms 由 {_FINGER_ROLE_ZH[na.handover_finger]} 同時接替按住，"
+                    "讓食指鬆開上移擊打天鍵。"
+                )
             raw_flags.append(
                 (
                     IssueCategory.INTENTIONAL_MULTIFINGER,
@@ -300,11 +312,7 @@ def detect_audit_issues(
                     na.note_id,
                     na.source_line,
                     cb,
-                    (
-                        f"Hold 中途換指技巧：{_FINGER_ROLE_ZH[na.finger]} 起手按住地面 Hold，"
-                        f"中途於 {ho_t}ms 由 {_FINGER_ROLE_ZH[na.handover_finger]} 同時接替按住，"
-                        "讓食指鬆開上移擊打天鍵。"
-                    ),
+                    ho_msg,
                 )
             )
         if na.is_multifinger:

@@ -175,7 +175,7 @@ def _compute_pattern_and_trace_hints(
         elif prev_stair or next_stair:
             for o in r:
                 stationary_trill_map[o.obj_id] = 3
-        elif len(r) == 2 and r[1].ny < 0.15:
+        elif len(r) == 2 and r[0].kind == "tap" and r[1].kind == "tap" and r[1].ny < 0.15:
             isolated_2hit_ground_second.add(r[1].obj_id)
 
     # Dual-trace solid-arc-bridged hand continuity hints
@@ -701,7 +701,11 @@ def _score_single_free_note(
         note_dur = prev_t - f_last_onset
         if note_dur < 0:
             note_dur = 0
-        grace = min(155, int(note_dur * 0.65)) if rel_kind == "hold" else min(85, int(note_dur * 0.30))
+        grace = (
+            min(155, int(note_dur * 0.65))
+            if rel_kind == "hold"
+            else (min(20, int(note_dur * 0.15)) if mode == SolverMode.CHARTER else min(55, int(note_dur * 0.25)))
+        )
         tot_dt = t - f_last_onset
         dt_ms = dt_ms + grace
         if tot_dt < dt_ms:
@@ -719,8 +723,8 @@ def _score_single_free_note(
         vel = 0.0
         cb_move = 0.0
     else:
-        if dt_ms > 240:
-            blend = (dt_ms - 240) / 420.0
+        if dt_ms > 650:
+            blend = (dt_ms - 650) / 400.0
             if blend > 1.0:
                 blend = 1.0
             hx = -0.8 if hand == _HL else 0.8
@@ -730,7 +734,8 @@ def _score_single_free_note(
             eff_px = prev_nx
             eff_py = prev_ny
         dist = _hypot(obj_nx - eff_px, (obj_ny - eff_py) * y_scale)
-        eff_dt = dt_ms if dt_ms > 25 else 25
+        move_dt = dt_ms + 75 if obj_kind == "hold" else dt_ms
+        eff_dt = move_dt if move_dt > 25 else 25
         vel = dist / (eff_dt * 0.001)
         if vel <= 8.0:
             cb_move = weights.movement_weight * 0.08 * vel
@@ -777,6 +782,16 @@ def _score_single_free_note(
                     and on_own_side
                 ):
                     cb_jack = 1.6 + 0.40 * ratio + 1.0 * raw_dist
+                elif (
+                    100 <= f_odt < 125
+                    and dx_j <= 0.10
+                    and raw_dist <= 0.25
+                    and prev_onset_hand == hand
+                ):
+                    u_fast = (125.0 - f_odt) / 25.0
+                    at_125 = 1.55 + 0.85 * lateral_jack_dist
+                    at_100 = base_fast * (0.40 + 0.50 * lateral_jack_dist)
+                    cb_jack = (at_125 + u_fast * (at_100 - at_125)) * (1.0 + 0.35 * (streak if streak < 4 else 4))
                 elif 100 <= f_odt < 125 and raw_dist <= 0.45 and streak == 0 and prev_onset_hand == hand:
                     u_fast = (125.0 - f_odt) / 25.0
                     at_125 = 1.55 + 0.85 * lateral_jack_dist
@@ -810,9 +825,12 @@ def _score_single_free_note(
             elif f_odt < 190:
                 tf = (190.0 - f_odt) / 65.0
                 if prev_onset_hand == hand:
-                    streak = state.same_hand_streak
-                    s_mult = 1.0 + 0.35 * (streak if streak < 4 else 4)
-                    cb_jack = tf * (1.55 + 0.85 * lateral_jack_dist) * s_mult
+                    if on_own_side and f_odt >= 162:
+                        cb_jack = 0.0
+                    else:
+                        streak = state.same_hand_streak
+                        s_mult = 1.0 + 0.35 * (streak if streak < 4 else 4)
+                        cb_jack = tf * (1.55 + 0.85 * lateral_jack_dist) * s_mult
                 else:
                     cb_jack = 0.35 * tf * lateral_jack_dist
 
@@ -837,7 +855,7 @@ def _score_single_free_note(
         hx = -0.8 if hand == _HL else 0.8
         cb_home = 0.05 * abs(obj_nx - hx)
 
-    if active_trill and trill_role == 1:
+    if active_trill and trill_role == 1 and (prev_onset_hand is None or onset_gap_now >= 125):
         if (obj_nx >= 0.25 and hand == _HL) or (obj_nx <= -0.25 and hand == _HR):
             cb_home += 7.5
 
@@ -901,6 +919,8 @@ def _score_single_free_note(
         wl = 1.0
     elif 0 < t - l1.last_time <= linger_cap and l1.last_time > -5000:
         wl = 1.0 - (t - l1.last_time) / linger_div
+        if l1.released_kind == "arc_chain":
+            wl *= 0.20
     else:
         wl = 0.0
 
@@ -908,15 +928,28 @@ def _score_single_free_note(
         wr = 1.0
     elif 0 < t - r1.last_time <= linger_cap and r1.last_time > -5000:
         wr = 1.0 - (t - r1.last_time) / linger_div
+        if r1.released_kind == "arc_chain":
+            wr *= 0.20
     else:
         wr = 0.0
 
     linger = wl * wr
     if linger > 0.0:
         if l1.nx > r1.nx + 0.04:
+            cross_depth = l1.nx - r1.nx
             if l1.holding_id is None and r1.holding_id is None and l1.last_time != r1.last_time and separate_sky_ground:
                 linger_eff = linger * (0.20 if dy_lr >= 0.80 else 0.28)
                 collision_mult = 1.0 + 0.55 * (1.0 - dy_lr / 0.55 if dy_lr < 0.55 else 0.0)
+            elif (
+                l1.holding_id is None
+                and r1.holding_id is None
+                and l1.last_time != r1.last_time
+                and l1.ny >= 0.15
+                and r1.ny >= 0.15
+                and (active_trill or abs(l1.last_time - r1.last_time) >= 120)
+            ):
+                linger_eff = linger * (0.16 if cross_depth <= 0.60 else 0.45)
+                collision_mult = 1.0 + 0.45 * (1.0 - dy_lr / 0.55 if dy_lr < 0.55 else 0.0)
             else:
                 linger_eff = linger * (
                     0.20
@@ -924,19 +957,20 @@ def _score_single_free_note(
                     else 1.0
                 )
                 collision_mult = 1.0 + 2.4 * (1.0 - dy_lr / 0.55 if dy_lr < 0.55 else 0.0)
-            cross_depth = l1.nx - r1.nx
             global_cross += linger_eff * weights.crosshand_weight * (0.65 + (cross_depth ** 1.25)) * collision_mult
             if linger_eff >= 0.35:
                 is_cross = True
         elif (
             (not active_trill)
+            and obj_kind != "hold"
             and same_plane
             and dy_lr < 0.20
             and l1.nx > r1.nx - 0.16
             and (abs(l1.nx) >= 0.45 or abs(r1.nx) >= 0.45)
         ):
             crowd = 0.16 - (r1.nx - l1.nx)
-            global_cross += linger * weights.crosshand_weight * (2.2 * crowd / 0.16)
+            crowd_mult = 0.28 if (l1.ny >= 0.15 and r1.ny >= 0.15) else 2.2
+            global_cross += linger * weights.crosshand_weight * (crowd_mult * crowd / 0.16)
 
     cb = _RawCost(
         movement=cb_move,
@@ -1078,7 +1112,11 @@ def _score_and_advance(
             for prim_f, aux_f in thumb_takeovers:
                 pslot = new_fingers.get(prim_f)
                 if pslot is not None and pslot.holding_id is not None:
-                    ho_t = max(pslot.holding_start + 80, t - 200)
+                    if _FINGER_IS_PRIMARY[aux_f]:
+                        ho_t = max(pslot.holding_start + 120, t - 200)
+                        early_rel_extra += 2.5
+                    else:
+                        ho_t = max(pslot.holding_start + 80, t - 200)
                     new_fingers[aux_f] = _FingerSlot(
                         pslot.nx,
                         pslot.ny,
@@ -1170,15 +1208,19 @@ def _score_and_advance(
         if rel_kind is not None and f_last_onset > -5000:
             # Arcaea hold/arc tail-release leniency window scaled proportionally to note duration
             note_dur = max(0, prev_t - f_last_onset)
-            grace = min(155, int(note_dur * 0.65)) if rel_kind == "hold" else min(85, int(note_dur * 0.30))
+            grace = (
+                min(155, int(note_dur * 0.65))
+                if rel_kind == "hold"
+                else (min(20, int(note_dur * 0.15)) if mode == SolverMode.CHARTER else min(55, int(note_dur * 0.25)))
+            )
             dt_ms = min(t - f_last_onset, dt_ms + grace)
 
         if prev_t <= -5000:
             vel = 0.0
         else:
             # Idle decay toward hand's neutral home position
-            if dt_ms > 240:
-                blend = (dt_ms - 240) / 420.0
+            if dt_ms > 650:
+                blend = (dt_ms - 650) / 400.0
                 if blend > 1.0:
                     blend = 1.0
                 hx, hy = HOME_POS[hand]
@@ -1187,7 +1229,8 @@ def _score_and_advance(
             else:
                 eff_px, eff_py = prev_nx, prev_ny
             dist = _dist_scaled(eff_px, eff_py, obj.nx, obj.ny, weights.sky_ground_y_scale)
-            move_cost, vel = _movement_penalty(dist, dt_ms, weights.movement_weight)
+            move_dt = dt_ms + 75 if obj.kind == "hold" else dt_ms
+            move_cost, vel = _movement_penalty(dist, move_dt, weights.movement_weight)
             cb.movement += move_cost
 
         # Single-finger repeat & <= 8 NPS (125ms) burst calibration
@@ -1228,6 +1271,18 @@ def _score_and_advance(
                     ):
                         # Sparse/simple section own-side 2-hit tap (hands stay on their own side)
                         cb.jack += 1.6 + 0.40 * ratio + 1.0 * raw_dist
+                    elif (
+                        100 <= f_odt < 125
+                        and dx_j <= 0.10
+                        and raw_dist <= 0.25
+                        and prev_onset_hand == hand
+                    ):
+                        u_fast = (125.0 - f_odt) / 25.0
+                        at_125 = 1.55 + 0.85 * lateral_jack_dist
+                        at_100 = base_fast * (0.40 + 0.50 * lateral_jack_dist)
+                        cb.jack += (at_125 + u_fast * (at_100 - at_125)) * (
+                            1.0 + 0.35 * min(state.same_hand_streak, 4)
+                        )
                     elif 100 <= f_odt < 125 and raw_dist <= 0.45 and state.same_hand_streak == 0 and prev_onset_hand == hand:
                         u_fast = (125.0 - f_odt) / 25.0
                         at_125 = 1.55 + 0.85 * lateral_jack_dist
@@ -1262,8 +1317,11 @@ def _score_and_advance(
                 elif f_odt < 190:
                     tf = (190.0 - f_odt) / 65.0
                     if prev_onset_hand == hand:
-                        s_mult = 1.0 + 0.35 * min(state.same_hand_streak, 4)
-                        cb.jack += tf * (1.55 + 0.85 * lateral_jack_dist) * s_mult
+                        if on_own_side and f_odt >= 162:
+                            cb.jack += 0.0
+                        else:
+                            s_mult = 1.0 + 0.35 * min(state.same_hand_streak, 4)
+                            cb.jack += tf * (1.55 + 0.85 * lateral_jack_dist) * s_mult
                     else:
                         # Post-chord follow-up within 125..190ms: light distance tie-breaker only
                         cb.jack += 0.35 * tf * lateral_jack_dist
@@ -1322,7 +1380,7 @@ def _score_and_advance(
             hx = -0.8 if hand == HandSide.L else 0.8
             cb.home_bias += 0.05 * abs(obj.nx - hx)
 
-        if active_trill and trill_role == 1 and n_combo == 1:
+        if active_trill and trill_role == 1 and n_combo == 1 and (prev_onset_hand is None or onset_gap_now >= 125):
             if (obj.nx >= 0.25 and hand == _HL) or (obj.nx <= -0.25 and hand == _HR):
                 cb.home_bias += 7.5
 
@@ -1396,26 +1454,53 @@ def _score_and_advance(
     # Trapezoid simultaneous 2-note chord sightreading rule (sl.new_items sorted left -> right by nx)
     if n_combo == 2:
         (o0, f0), (o1, f1) = combo[0], combo[1]
-        if f0 == FingerId.R1 and f1 == FingerId.L1 and (o1.nx - o0.nx) > 0.02:
+        is_vertical = abs(o1.ny - o0.ny) >= 0.65 and abs(o1.nx - o0.nx) <= 0.35
+        if is_vertical:
+            low_obj, low_fid = (o0, f0) if o0.ny <= o1.ny else (o1, f1)
+            high_obj, high_fid = (o1, f1) if o0.ny <= o1.ny else (o0, f0)
+            color_forced_v = (low_obj.kind == "arc_chain" and low_obj.arc_color in (0, 1)) or (
+                high_obj.kind == "arc_chain" and high_obj.arc_color in (0, 1)
+            )
+            prev_l1 = state_fingers[_L1]
+            prev_r1 = state_fingers[_R1]
+            l_was_sky_here = (
+                t - prev_l1.last_time <= 220
+                and prev_l1.ny >= 0.60
+                and abs(prev_l1.nx - high_obj.nx) <= 0.45
+                and abs(prev_l1.ny - high_obj.ny) <= 0.45
+                and t - prev_r1.last_time <= 220
+                and prev_r1.ny <= 0.35
+            )
+            r_was_sky_here = (
+                t - prev_r1.last_time <= 220
+                and prev_r1.ny >= 0.60
+                and abs(prev_r1.nx - high_obj.nx) <= 0.45
+                and abs(prev_r1.ny - high_obj.ny) <= 0.45
+                and t - prev_l1.last_time <= 220
+                and prev_l1.ny <= 0.35
+            )
+            continued_sky_fid = (
+                _L1
+                if (l_was_sky_here and not r_was_sky_here)
+                else (_R1 if (r_was_sky_here and not l_was_sky_here) else None)
+            )
+            if not color_forced_v and continued_sky_fid is not None:
+                if high_fid != continued_sky_fid:
+                    global_cross += 8.0
+            elif abs(o1.nx - o0.nx) <= 0.20 and not color_forced_v:
+                avg_x = 0.5 * (low_obj.nx + high_obj.nx)
+                if avg_x >= 0.22 and _FINGER_HAND[low_fid] == _HL:
+                    global_cross += 16.0 * avg_x
+                elif avg_x <= -0.22 and _FINGER_HAND[low_fid] == _HR:
+                    global_cross += 16.0 * (-avg_x)
+        elif f0 == FingerId.R1 and f1 == FingerId.L1 and (o1.nx - o0.nx) > 0.02:
             is_cross = True
             cross_depth = o1.nx - o0.nx
             color_forced = (o0.kind == "arc_chain" and o0.arc_color == 1) or (
                 o1.kind == "arc_chain" and o1.arc_color == 0
             )
             if not color_forced:
-                global_cross += 95.0 if mode == SolverMode.CHARTER else 65.0
-        elif abs(o1.nx - o0.nx) <= 0.20 and ((o0.ny < 0.15) != (o1.ny < 0.15)):
-            g_obj, g_fid = (o0, f0) if o0.ny < 0.15 else (o1, f1)
-            s_obj, _s_fid = (o1, f1) if o0.ny < 0.15 else (o0, f0)
-            color_forced_v = (g_obj.kind == "arc_chain" and g_obj.arc_color in (0, 1)) or (
-                s_obj.kind == "arc_chain" and s_obj.arc_color in (0, 1)
-            )
-            if not color_forced_v:
-                avg_x = 0.5 * (g_obj.nx + s_obj.nx)
-                if avg_x >= 0.22 and _FINGER_HAND[g_fid] == _HL:
-                    global_cross += 16.0 * avg_x
-                elif avg_x <= -0.22 and _FINGER_HAND[g_fid] == _HR:
-                    global_cross += 16.0 * (-avg_x)
+                global_cross += 160.0 if mode == SolverMode.CHARTER else 95.0
 
     # Physical crosshand barrier with free-finger linger decay
     dy_lr = abs(l1.ny - r1.ny)
@@ -1428,6 +1513,8 @@ def _score_and_advance(
         wl = 1.0
     elif 0 < t - l1.last_time <= linger_cap and l1.last_time > -5000:
         wl = 1.0 - (t - l1.last_time) / linger_div
+        if l1.released_kind == "arc_chain":
+            wl *= 0.20
     else:
         wl = 0.0
 
@@ -1435,6 +1522,8 @@ def _score_and_advance(
         wr = 1.0
     elif 0 < t - r1.last_time <= linger_cap and r1.last_time > -5000:
         wr = 1.0 - (t - r1.last_time) / linger_div
+        if r1.released_kind == "arc_chain":
+            wr *= 0.20
     else:
         wr = 0.0
 
@@ -1442,10 +1531,22 @@ def _score_and_advance(
     if linger > 0.0:
         if l1.nx > r1.nx + 0.04:
             dy = dy_lr
+            cross_depth = l1.nx - r1.nx
             if l1.holding_id is None and r1.holding_id is None and l1.last_time != r1.last_time and separate_sky_ground:
                 # Sequential free sky ArcTap (even arc_y=0 -> ny=0.24) vs ground Tap sits on separate screen Y planes
                 linger_eff = linger * (0.20 if dy >= 0.80 else 0.28)
                 collision_mult = 1.0 + 0.55 * (1.0 - dy / 0.55 if dy < 0.55 else 0.0)
+            elif (
+                l1.holding_id is None
+                and r1.holding_id is None
+                and l1.last_time != r1.last_time
+                and l1.ny >= 0.15
+                and r1.ny >= 0.15
+                and (any_active_trill or abs(l1.last_time - r1.last_time) >= 120)
+            ):
+                # ArcCreate sky hitbox is large; small sequential sky crossovers rarely collide
+                linger_eff = linger * (0.16 if cross_depth <= 0.60 else 0.45)
+                collision_mult = 1.0 + 0.45 * (1.0 - dy / 0.55 if dy < 0.55 else 0.0)
             else:
                 linger_eff = linger * (
                     0.20
@@ -1453,12 +1554,14 @@ def _score_and_advance(
                     else 1.0
                 )
                 collision_mult = 1.0 + 2.4 * (1.0 - dy / 0.55 if dy < 0.55 else 0.0)
-            cross_depth = l1.nx - r1.nx
             global_cross += linger_eff * weights.crosshand_weight * (0.65 + (cross_depth ** 1.25)) * collision_mult
             if linger_eff >= 0.35:
                 is_cross = True
         elif (
             (not (n_combo == 1 and any_active_trill))
+            and l1.holding_id is None
+            and r1.holding_id is None
+            and any(o.kind == "tap" or o.kind == "arctap" for o, _ in combo)
             and same_plane
             and dy_lr < 0.20
             and l1.nx > r1.nx - 0.16
@@ -1466,7 +1569,8 @@ def _score_and_advance(
         ):
             # Physical finger crowding when both hands tap the exact same off-center brick within ~120ms
             crowd = 0.16 - (r1.nx - l1.nx)
-            global_cross += linger * weights.crosshand_weight * (2.2 * crowd / 0.16)
+            crowd_mult = 0.28 if (l1.ny >= 0.15 and r1.ny >= 0.15) else 2.2
+            global_cross += linger * weights.crosshand_weight * (crowd_mult * crowd / 0.16)
 
     # Active arc-arc collision proximity
     global_arc_lock = 0.0
@@ -1731,7 +1835,11 @@ def _reconstruct_path(
                         if c_depth > target_na.crosshand_depth:
                             target_na.crosshand_depth = round(c_depth, 4)
         if node.handovers:
-            takeover_primaries = {_L1 if aux_f == FingerId.L2 else _R1 for _, aux_f, _ in node.handovers}
+            takeover_primaries = {
+                _L1 if aux_f == FingerId.L2 else _R1
+                for _, aux_f, _ in node.handovers
+                if not _FINGER_IS_PRIMARY[aux_f]
+            }
             for hid, aux_f, ho_t in node.handovers:
                 target_na = assignments.get(hid)
                 if target_na is not None:
@@ -2158,6 +2266,41 @@ def solve_handing(
                                         prev_slice_t=prev_slice_t,
                                     )
                                 )
+                            if len(eff_strict_busy) == 1 and len(free_primary) == 1 and not rel_set:
+                                busy_prim = next(iter(eff_strict_busy))
+                                free_prim = free_primary[0]
+                                if busy_prim in (_L1, _R1):
+                                    bslot = state.fingers[busy_prim]
+                                    fslot = state.fingers[free_prim]
+                                    if (
+                                        bslot.holding_kind == "hold"
+                                        and bslot.ny < 0.15
+                                        and (t - bslot.holding_start) >= 220
+                                        and (bslot.holding_end - t) >= 250
+                                        and (t - fslot.last_time) >= 200
+                                        and item0.is_long
+                                        and (item0.end_timing - item0.timing) >= 300
+                                        and (
+                                            (busy_prim == _R1 and item0.nx > bslot.nx + 0.25)
+                                            or (busy_prim == _L1 and item0.nx < bslot.nx - 0.25)
+                                        )
+                                    ):
+                                        next_states.append(
+                                            _score_and_advance(
+                                                state,
+                                                sl,
+                                                ((item0, busy_prim),),
+                                                rel_set,
+                                                data,
+                                                chart,
+                                                weights,
+                                                mode,
+                                                used_multifinger=False,
+                                                concurrent_count=concurrent,
+                                                prev_slice_t=prev_slice_t,
+                                                thumb_takeovers=((busy_prim, free_prim),),
+                                            )
+                                        )
                             if (
                                 allow_tactical_mf
                                 and not rel_set

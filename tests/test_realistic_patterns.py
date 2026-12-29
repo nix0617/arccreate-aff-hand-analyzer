@@ -587,6 +587,158 @@ arc(120000,120171,0.25,0.25,s,1.00,1.00,0,none,true)[arctap(120171)];
             ["R1", "L1", "R1", "L1", "R1", "L1", "R1", "L1"],
         )
 
+    def test_mid_hold_primary_hand_swap_preserves_chord_sightreading(self) -> None:
+        aff = """AudioOffset:0
+-
+timing(0,165.00,4.00);
+(9818,2);
+(9818,3);
+(10181,1);
+hold(10181,12636,2);
+hold(10909,12636,3);
+"""
+        report = analyze_aff(aff, mode="charter")
+        by_t_k = {(na.timing, na.note_kind): na for na in report.charter_paths[0].ordered_assignments}
+        self.assertEqual(by_t_k[(10181, "tap")].finger.value, "L1")
+        h2 = by_t_k[(10181, "hold")]
+        self.assertEqual(h2.finger.value, "R1")
+        self.assertIsNotNone(h2.handover_finger)
+        self.assertEqual(h2.handover_finger.value, "L1")
+        self.assertFalse(h2.is_multifinger)
+        self.assertEqual(by_t_k[(10909, "hold")].finger.value, "R1")
+
+    def test_tap_to_hold_same_lane_alternates_for_opposite_side_arctap(self) -> None:
+        aff = """AudioOffset:0
+-
+timing(0,165.00,4.00);
+hold(59636,59818,4);
+arc(59636,59636,0.50,0.50,s,1.00,1.00,0,none,true)[arctap(59636)];
+(59818,3);
+hold(59908,60090,3);
+arc(59999,59999,0.00,0.00,s,1.00,1.00,0,none,true)[arctap(59999)];
+(60181,2);
+"""
+        report = analyze_aff(aff, mode="charter")
+        by_t = {na.timing: na for na in report.charter_paths[0].ordered_assignments}
+        self.assertEqual(by_t[59908].finger.value, "R1")
+        self.assertEqual(by_t[59999].finger.value, "L1")
+        self.assertFalse(by_t[59999].is_crosshand)
+
+    def test_sky_double_staircase_and_4x4_stream_no_bogus_jacks(self) -> None:
+        stair_aff = """AudioOffset:0
+-
+timing(0,165.00,4.00);
+arc(92727,93727,0.25,0.75,s,1.00,1.00,0,none,true)[arctap(93090),arctap(93181),arctap(93272),arctap(93363),arctap(93454),arctap(93545),arctap(93636),arctap(93727)];
+(92727,1);
+(92818,1);
+(92909,1);
+(93000,1);
+"""
+        rep_s = analyze_aff(stair_aff, mode="charter")
+        seq_s = rep_s.charter_paths[0].ordered_assignments
+        for i in range(1, len(seq_s)):
+            self.assertNotEqual(seq_s[i].hand, seq_s[i - 1].hand, f"Staircase jack at {seq_s[i].timing}")
+            self.assertEqual(seq_s[i].cost.jack, 0.0)
+
+        stream_aff = """AudioOffset:0
+-
+timing(0,165.00,4.00);
+arc(113090,113363,1.00,1.00,s,1.00,1.00,0,none,true)[arctap(113090),arctap(113181),arctap(113272),arctap(113363)];
+(113454,3);
+(113545,3);
+(113636,3);
+(113727,3);
+arc(113818,114090,0.50,0.50,s,1.00,1.00,0,none,true)[arctap(113818),arctap(113909),arctap(114000),arctap(114090)];
+(114181,2);
+(114272,2);
+(114363,2);
+(114454,2);
+"""
+        rep_4 = analyze_aff(stream_aff, mode="charter")
+        seq_4 = rep_4.charter_paths[0].ordered_assignments
+        for i in range(1, len(seq_4)):
+            self.assertNotEqual(seq_4[i].hand, seq_4[i - 1].hand, f"4x4 stream jack at {seq_4[i].timing}")
+            self.assertEqual(seq_4[i].cost.jack, 0.0)
+
+    def test_vertical_arctap_chord_trapezoid_vs_posture_continuity_and_sky_2hit_alternation(self) -> None:
+        # 1. Off-center low/high vertical arctap chords & low-density 166ms own-side return
+        aff_vert = """AudioOffset:0
+-
+timing(0,180.00,4.00);
+arc(29833,30250,0.00,0.63,s,1.00,1.00,0,none,false);
+(30166,3);
+arc(30333,30333,1.05,1.05,s,0.00,0.00,1,none,true)[arctap(30333)];
+arc(30333,30333,1.05,1.05,s,1.00,1.00,1,none,true)[arctap(30333)];
+(30500,2);
+(30500,4);
+hold(30666,30833,3);
+(30833,2);
+arc(30999,30999,-0.08,-0.08,s,0.00,0.00,1,none,true)[arctap(30999)];
+arc(30999,30999,-0.08,-0.08,s,1.00,1.00,1,none,true)[arctap(30999)];
+hold(31166,31333,1);
+(31166,3);
+(31333,2);
+(31499,3);
+arc(32500,32834,1.00,0.38,s,1.00,1.00,1,none,false);
+(32833,2);
+arc(33000,33000,-0.17,-0.17,s,0.00,0.00,1,none,true)[arctap(33000)];
+arc(33000,33000,-0.17,-0.17,s,1.00,1.00,1,none,true)[arctap(33000)];
+"""
+        rv = analyze_aff(aff_vert, mode="charter")
+        cv = rv.charter_paths[0].ordered_assignments
+        self.assertEqual({round(x.ny, 2): x.finger.value for x in cv if x.timing == 30333}, {0.24: "R1", 1.29: "L1"})
+        self.assertEqual({round(x.ny, 2): x.finger.value for x in cv if x.timing == 30999}, {0.24: "L1", 1.29: "R1"})
+        self.assertEqual(next(x for x in cv if x.timing == 31499).finger.value, "R1")
+        self.assertEqual({round(x.ny, 2): x.finger.value for x in cv if x.timing == 33000}, {0.24: "L1", 1.29: "R1"})
+
+        # 2. Posture-continued vertical sky-ground chords (no mid-air swap)
+        aff_post = """AudioOffset:0
+-
+timing(0,180.00,4.00);
+(37666,2);
+arc(37666,37666,0.76,0.76,s,0.82,0.82,1,none,true)[arctap(37666)];
+(37833,3);
+arc(37833,37833,0.74,0.74,s,0.84,0.84,1,none,true)[arctap(37833)];
+(38333,3);
+arc(38333,38333,0.34,0.34,s,0.90,0.90,1,none,true)[arctap(38333)];
+(38499,2);
+arc(38499,38499,0.37,0.37,s,0.91,0.91,1,none,true)[arctap(38499)];
+"""
+        rp = analyze_aff(aff_post, mode="charter")
+        cp = rp.charter_paths[0].ordered_assignments
+        self.assertEqual({x.note_kind: x.finger.value for x in cp if x.timing == 37833}, {"tap": "L1", "arctap": "R1"})
+        self.assertEqual({x.note_kind: x.finger.value for x in cp if x.timing == 38499}, {"tap": "R1", "arctap": "L1"})
+
+        # 3. 2-hit sky arctap alternation + rising 9 NPS column after blue arc + 5-note sky staircase into holds
+        aff_sky = """AudioOffset:0
+-
+timing(0,180.00,4.00);
+(60583,4);
+arc(60666,60750,0.75,0.75,s,1.00,1.00,0,none,true)[arctap(60666),arctap(60750)];
+(60833,2);
+(95499,2);
+(95583,3);
+arc(95666,95749,0.17,0.17,s,0.00,0.00,0,none,true)[arctap(95666),arctap(95749)];
+(95833,1);
+arc(122666,123499,0.50,1.00,s,1.00,1.00,0,none,false);
+(122667,4);
+arc(122999,123555,0.00,0.00,s,0.00,0.83,1,none,true)[arctap(122999),arctap(123111),arctap(123222),arctap(123333),arctap(123444),arctap(123555)];
+arc(123666,123666,0.50,0.50,s,1.00,1.00,1,none,true)[arctap(123666)];
+arc(125666,126200,0.00,1.00,s,1.00,1.00,0,none,true)[arctap(125666),arctap(125800),arctap(125933),arctap(126066),arctap(126200)];
+hold(126333,126500,2);
+hold(126333,126500,3);
+"""
+        rs = analyze_aff(aff_sky, mode="charter")
+        by_t_s = {na.timing: na for na in rs.charter_paths[0].ordered_assignments if na.timing != 126333}
+        self.assertEqual([by_t_s[t].finger.value for t in (60666, 60750, 60833)], ["L1", "R1", "L1"])
+        self.assertEqual([by_t_s[t].finger.value for t in (95666, 95749, 95833)], ["L1", "R1", "L1"])
+        self.assertEqual(by_t_s[123555].finger.value, "R1")
+        self.assertEqual(
+            [by_t_s[t].finger.value for t in (125666, 125800, 125933, 126066, 126200)],
+            ["L1", "R1", "L1", "R1", "L1"],
+        )
+        self.assertEqual(by_t_s[126200].cost.jack, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

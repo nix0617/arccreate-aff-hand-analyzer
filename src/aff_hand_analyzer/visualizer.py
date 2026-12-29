@@ -626,7 +626,7 @@ _HTML_3D_TEMPLATE = """<!DOCTYPE html>
     <div class="legend">
       <span>● L1/R1 食指（天鍵/高蛇）</span>
       <span>● L2/R2 大拇指（地鍵/Hold/低位）</span>
-      <span>L1→L2 Hold 中途換指</span>
+      <span>L1→L2 / R1→L1 Hold 中途換指／換手接替</span>
       <span>◐ 紅藍鍵（正攻左右手皆可）</span>
       <span>--- 黑線 / 地面陰影 / 高度光束</span>
       <span>⚡ 正攻/實戰分歧</span>
@@ -737,17 +737,54 @@ function sampleChainPts(pts, tMs) {
   }
   return { nx: pts[last + 1], ny: pts[last + 2] };
 }
+function isLeftFinger(fid) { return fid === 0 || fid === 2 || fid === 4; }
+const _edgeOffCache = {};
+function computeEdgeOffsets() {
+  const m = state.mode;
+  if (_edgeOffCache[m]) return _edgeOffCache[m];
+  const notes = CHART_DATA.notes;
+  const off = new Array(notes.length).fill(0);
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    if (n[2] === 2) continue;
+    const fi = noteFinger(n);
+    const li = isLeftFinger(fi);
+    for (let j = i - 1; j >= 0; j--) {
+      const o = notes[j];
+      if (n[0] - o[0] > 165) break;
+      if (o[2] === 2) continue;
+      if (Math.abs(o[3] - n[3]) <= 0.20 && Math.abs(o[4] - n[4]) <= 0.20 && isLeftFinger(noteFinger(o)) !== li) {
+        off[i] = li ? -0.28 : 0.28;
+        break;
+      }
+    }
+    if (off[i] !== 0) continue;
+    for (let j = i + 1; j < notes.length; j++) {
+      const o = notes[j];
+      if (o[0] - n[0] > 165) break;
+      if (o[2] === 2) continue;
+      if (Math.abs(o[3] - n[3]) <= 0.20 && Math.abs(o[4] - n[4]) <= 0.20 && isLeftFinger(noteFinger(o)) !== li) {
+        off[i] = li ? -0.28 : 0.28;
+        break;
+      }
+    }
+  }
+  _edgeOffCache[m] = off;
+  return off;
+}
 function interpHandAt(fid, tMs) {
   const notes = CHART_DATA.notes;
   const cpts = CHART_DATA.cpts || null;
+  const edgeOff = computeEdgeOffsets();
   for (let idx = 0; idx < notes.length; idx++) {
     const n = notes[idx];
     const nf = noteFinger(n);
+    const eo = edgeOff[idx] || 0;
     const hoFid = state.mode === 'charter' ? (n[15] == null ? -1 : n[15]) : (n[17] == null ? -1 : n[17]);
     const hoT = state.mode === 'charter' ? (n[16] || 0) : (n[18] || 0);
     if (hoFid >= 0 && hoT > n[0]) {
-      if (nf === fid && n[0] <= tMs && tMs <= hoT) return { nx: n[3], ny: n[4], active: true };
-      if (hoFid === fid && hoT - 35 <= tMs && tMs <= n[1]) return { nx: n[3], ny: n[4], active: true };
+      if (nf === fid && n[0] <= tMs && tMs <= hoT) return { nx: n[3] + eo, ny: n[4], active: true };
+      if (hoFid === fid && hoT - 35 <= tMs && tMs <= n[1]) return { nx: n[3] + eo, ny: n[4], active: true };
       continue;
     }
     if (nf !== fid) continue;
@@ -756,10 +793,10 @@ function interpHandAt(fid, tMs) {
         const sp = sampleChainPts(cpts[idx], tMs);
         if (sp) return { nx: sp.nx, ny: sp.ny, active: true };
       }
-      return { nx: n[3], ny: n[4], active: true };
+      return { nx: n[3] + eo, ny: n[4], active: true };
     }
   }
-  let prev = null, prevEnd = -1, next = null, nextStart = 1e12;
+  let prev = null, prevIdx = -1, prevEnd = -1, next = null, nextIdx = -1, nextStart = 1e12;
   for (let idx = 0; idx < notes.length; idx++) {
     const n = notes[idx];
     const nf = noteFinger(n);
@@ -768,42 +805,39 @@ function interpHandAt(fid, tMs) {
     if (nf === fid) {
       const effEnd = (hoFid >= 0 && hoT > n[0]) ? hoT : n[1];
       if (effEnd <= tMs) {
-        if (!prev || effEnd > prevEnd || (effEnd === prevEnd && n[0] > prev[0])) { prev = n; prevEnd = effEnd; }
+        if (!prev || effEnd > prevEnd || (effEnd === prevEnd && n[0] > prev[0])) { prev = n; prevIdx = idx; prevEnd = effEnd; }
       } else if (n[0] > tMs && n[0] < nextStart) {
-        next = n; nextStart = n[0];
+        next = n; nextIdx = idx; nextStart = n[0];
       }
     } else if (hoFid === fid && hoT > n[0]) {
       if (n[1] <= tMs) {
-        if (!prev || n[1] > prevEnd || (n[1] === prevEnd && hoT > prev[0])) { prev = n; prevEnd = n[1]; }
+        if (!prev || n[1] > prevEnd || (n[1] === prevEnd && hoT > prev[0])) { prev = n; prevIdx = idx; prevEnd = n[1]; }
       } else if (hoT - 35 > tMs && hoT - 35 < nextStart) {
-        next = n; nextStart = hoT - 35;
+        next = n; nextIdx = idx; nextStart = hoT - 35;
       }
     }
   }
-  const isLeft = (fid === 0 || fid === 2 || fid === 4);
+  const isLeft = isLeftFinger(fid);
   const homeX = isLeft ? -0.85 : 0.85, homeY = 0.22;
   if (prev && next) {
-    const pEnd = prevEnd, px = prev[5], py = prev[6], nx = next[3], ny = next[4];
+    const pEnd = prevEnd, peo = prev[2] === 2 ? 0 : (edgeOff[prevIdx] || 0), neo = next[2] === 2 ? 0 : (edgeOff[nextIdx] || 0);
+    const px = prev[5] + peo, py = prev[6], nx = next[3] + neo, ny = next[4];
     const gap = Math.max(1, nextStart - pEnd);
     const active = Math.abs(tMs - pEnd) <= 55 || Math.abs(nextStart - tMs) <= 55;
-    if (gap <= 240) {
+    if (gap <= 220) {
       const u = smooth01((tMs - pEnd) / gap);
       return { nx: px + (nx - px) * u, ny: py + (ny - py) * u, active };
     }
-    if (gap <= 600) {
+    if (gap <= 950) {
       const leadStart = nextStart - 170;
-      if (tMs <= leadStart) {
-        const drift = Math.min(0.15, ((tMs - pEnd) / Math.max(1, leadStart - pEnd)) * 0.15);
-        return { nx: px + (homeX - px) * drift, ny: py + (homeY - py) * drift, active };
-      }
+      if (tMs <= leadStart) return { nx: px, ny: py, active };
       const u = smooth01((tMs - leadStart) / 170);
-      const sx = px + (homeX - px) * 0.15, sy = py + (homeY - py) * 0.15;
-      return { nx: sx + (nx - sx) * u, ny: sy + (ny - sy) * u, active };
+      return { nx: px + (nx - px) * u, ny: py + (ny - py) * u, active };
     }
     if (fid >= 2 && tMs - pEnd > 260 && nextStart - tMs > 200) return null;
-    if (tMs - pEnd <= 100) return { nx: px, ny: py, active: tMs - pEnd <= 55 };
-    if (tMs - pEnd <= 380) {
-      const u = smooth01((tMs - pEnd - 100) / 280);
+    if (tMs - pEnd <= 260) return { nx: px, ny: py, active: tMs - pEnd <= 55 };
+    if (tMs - pEnd <= 600) {
+      const u = smooth01((tMs - pEnd - 260) / 340);
       return { nx: px + (homeX - px) * u, ny: py + (homeY - py) * u, active: false };
     }
     if (tMs >= nextStart - 170) {
@@ -813,17 +847,19 @@ function interpHandAt(fid, tMs) {
     return { nx: homeX, ny: homeY, active: false };
   }
   if (prev) {
-    const pEnd = prevEnd, px = prev[5], py = prev[6];
+    const pEnd = prevEnd, peo = prev[2] === 2 ? 0 : (edgeOff[prevIdx] || 0);
+    const px = prev[5] + peo, py = prev[6];
     if (fid >= 2 && tMs - pEnd > 260) return null;
-    if (tMs - pEnd <= 100) return { nx: px, ny: py, active: tMs - pEnd <= 55 };
-    const u = smooth01((tMs - pEnd - 100) / 280);
+    if (tMs - pEnd <= 260) return { nx: px, ny: py, active: tMs - pEnd <= 55 };
+    const u = smooth01((tMs - pEnd - 260) / 340);
     return { nx: px + (homeX - px) * u, ny: py + (homeY - py) * u, active: false };
   }
   if (next) {
+    const neo = next[2] === 2 ? 0 : (edgeOff[nextIdx] || 0);
     if (fid >= 2 && nextStart - tMs > 200) return null;
     if (tMs >= nextStart - 170) {
       const u = smooth01((tMs - (nextStart - 170)) / 170);
-      return { nx: homeX + (next[3] - homeX) * u, ny: homeY + (next[4] - homeY) * u, active: nextStart - tMs <= 55 };
+      return { nx: homeX + (next[3] + neo - homeX) * u, ny: homeY + (next[4] - homeY) * u, active: nextStart - tMs <= 55 };
     }
     return fid >= 2 ? null : { nx: homeX, ny: homeY, active: false };
   }
