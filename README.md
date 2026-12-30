@@ -23,12 +23,11 @@ ArcCreate `.aff` 譜面的**雙模式手序分析、正攻審譜、8 指人體�
 
 ## 3D 預覽截圖（AI 生成譜面示範）
 
-<!-- 可將 3D 預覽截圖放入 docs/images/ 後取消下方註解：
 ![AI 生成譜面 3D 手序預覽](docs/images/ai_chart_3d_preview.png)
+
+<!-- 若後續補上策略對比截圖至 docs/images/charter_vs_player_preview.png，可取消下方註解：
 ![正攻審譜與實戰策略對比](docs/images/charter_vs_player_preview.png)
 -->
-
-> 截圖建議使用自行測試或 AI 生成的 `.aff` 譜面在 `start_preview.py` / 離線 `.html` 預覽頁擷取後放入 `docs/images/`。
 
 ## 快速開始
 
