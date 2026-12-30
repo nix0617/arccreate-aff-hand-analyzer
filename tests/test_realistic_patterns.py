@@ -377,7 +377,7 @@ arc(120727,120728,0.75,0.75,s,0.00,0.00,0,none,true)[arctap(120727)];
         c_ordered = report.charter_paths[0].ordered_assignments
         p_ordered = report.player_paths[0].ordered_assignments
         self.assertTrue(all(not na.is_multifinger for na in c_ordered))
-        self.assertTrue(any(na.finger.value in ("L2", "R2") for na in p_ordered))
+        self.assertTrue(any(na.finger.value in ("L0", "R0", "L2", "R2") for na in p_ordered))
 
         # PLAYER mode (even on PHONE_THUMB) early-releases hold(0,500,1) 20ms early to avoid crosshand
         er_aff = """AudioOffset:0
@@ -469,10 +469,10 @@ hold(39886,40142,2);
 
         self.assertEqual(blue_arc.finger.value, "L1")
         self.assertEqual(red_arc.finger.value, "R1")
-        self.assertIn(center_at.finger.value, ("L2", "R2"))
+        self.assertIn(center_at.finger.value, ("L0", "R0"))
         self.assertTrue(center_at.is_ambiguous)
-        self.assertEqual(hold_l.finger.value, "L2")
-        self.assertEqual(hold_r.finger.value, "R2")
+        self.assertEqual(hold_l.finger.value, "L0")
+        self.assertEqual(hold_r.finger.value, "R0")
 
     def test_mid_hold_thumb_takeover_frees_index_for_sky_arctaps(self) -> None:
         aff = """AudioOffset:0
@@ -492,8 +492,8 @@ arc(58636,58636,0.25,0.25,s,1.00,1.00,1,none,true)[arctap(58636)];
 
         self.assertEqual(hold_l.finger.value, "L1")
         self.assertEqual(hold_r.finger.value, "R1")
-        self.assertEqual(hold_l.handover_finger.value if hold_l.handover_finger else None, "L2")
-        self.assertEqual(hold_r.handover_finger.value if hold_r.handover_finger else None, "R2")
+        self.assertEqual(hold_l.handover_finger.value if hold_l.handover_finger else None, "L0")
+        self.assertEqual(hold_r.handover_finger.value if hold_r.handover_finger else None, "R0")
         self.assertEqual(at_l.finger.value, "L1")
         self.assertEqual(at_r.finger.value, "R1")
 
@@ -515,14 +515,20 @@ arc(66137,66819,1.00,0.50,s,1.00,1.00,1,none,true)[arctap(66478)];
 (66819,1);
 """
         report = analyze_aff(aff, mode="both", top_k=3)
-        for path in (report.charter_paths[0], report.player_paths[0]):
-            ordered = path.ordered_assignments
-            t_66478_tap = next(na for na in ordered if na.timing == 66478 and na.note_kind == "tap")
-            t_66478_at = next(na for na in ordered if na.timing == 66478 and na.note_kind == "arctap")
-            self.assertEqual(t_66478_tap.finger.value, "R1")
-            self.assertEqual(t_66478_at.finger.value, "L1")
-            self.assertFalse(t_66478_tap.is_ambiguous)
-            self.assertFalse(t_66478_at.is_ambiguous)
+        c_ordered = report.charter_paths[0].ordered_assignments
+        c_tap = next(na for na in c_ordered if na.timing == 66478 and na.note_kind == "tap")
+        c_at = next(na for na in c_ordered if na.timing == 66478 and na.note_kind == "arctap")
+        self.assertEqual(c_tap.finger.value, "R1")
+        self.assertEqual(c_at.finger.value, "L1")
+        self.assertFalse(c_tap.is_ambiguous)
+        self.assertFalse(c_at.is_ambiguous)
+
+        p_ordered = report.player_paths[0].ordered_assignments
+        p_tap = next(na for na in p_ordered if na.timing == 66478 and na.note_kind == "tap")
+        p_at = next(na for na in p_ordered if na.timing == 66478 and na.note_kind == "arctap")
+        self.assertIn((p_tap.finger.value, p_at.finger.value), (("R1", "L1"), ("R0", "R1")))
+        self.assertFalse(p_tap.is_ambiguous)
+        self.assertFalse(p_at.is_ambiguous)
         c_by_t = {
             na.timing: na.finger.value
             for na in report.charter_paths[0].ordered_assignments
@@ -602,10 +608,9 @@ hold(10909,12636,3);
         self.assertEqual(by_t_k[(10181, "tap")].finger.value, "L1")
         h2 = by_t_k[(10181, "hold")]
         self.assertEqual(h2.finger.value, "R1")
-        self.assertIsNotNone(h2.handover_finger)
-        self.assertEqual(h2.handover_finger.value, "L1")
+        self.assertIsNone(h2.handover_finger)
         self.assertFalse(h2.is_multifinger)
-        self.assertEqual(by_t_k[(10909, "hold")].finger.value, "R1")
+        self.assertEqual(by_t_k[(10909, "hold")].finger.value, "L1")
 
     def test_tap_to_hold_same_lane_alternates_for_opposite_side_arctap(self) -> None:
         aff = """AudioOffset:0

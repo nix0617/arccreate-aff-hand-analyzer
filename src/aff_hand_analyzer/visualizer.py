@@ -13,6 +13,7 @@ from aff_hand_analyzer.geometry import (
     arc_xy_to_nxy,
     build_arc_chains,
     chain_position_at,
+    compute_combo_events,
     interpolate_arc_xy,
     tap_hold_to_nxy,
 )
@@ -66,10 +67,20 @@ def _t_to_y(t_ms: float, col_t0: int, ms_per_col: int) -> float:
     return HEADER_HEIGHT + COL_HEIGHT - ratio * COL_HEIGHT
 
 
+_FINGER_HEX: dict[str, str] = {
+    "L0": "#2dd4bf",
+    "R0": "#fbbf24",
+    "L1": COLOR_LEFT_LIGHT,
+    "R1": COLOR_RIGHT,
+    "L2": "#818cf8",
+    "R2": "#fb923c",
+    "L3": "#c084fc",
+    "R3": "#e879f9",
+}
+
+
 def _finger_color(na: NoteAssignment) -> str:
-    if na.is_multifinger:
-        return COLOR_MF
-    return COLOR_LEFT if na.hand == HandSide.L else COLOR_RIGHT
+    return _FINGER_HEX.get(na.finger.value, COLOR_LEFT_LIGHT if na.hand == HandSide.L else COLOR_RIGHT)
 
 
 def _arc_stroke_color(color: int) -> str:
@@ -140,21 +151,27 @@ def render_handing_svg(
         f'<rect x="0" y="0" width="{svg_w}" height="{HEADER_HEIGHT - 8}" fill="#0f172a" />',
         f'<text x="{PAD_LEFT}" y="22" fill="#f8fafc" font-size="13" font-weight="700">'
         f'{_esc(report.chart_id)} — {_esc(mode_label)} | 流暢評分 {report.summary.flow_quality_score:.1f}</text>',
-        # Legend items
-        f'<rect x="{PAD_LEFT}" y="35" width="12" height="10" rx="2" fill="{COLOR_LEFT}" />'
-        f'<text x="{PAD_LEFT + 17}" y="44" class="legend-lbl">L1 左手</text>',
-        f'<rect x="{PAD_LEFT + 80}" y="35" width="12" height="10" rx="2" fill="{COLOR_RIGHT}" />'
-        f'<text x="{PAD_LEFT + 97}" y="44" class="legend-lbl">R1 右手</text>',
-        f'<rect x="{PAD_LEFT + 160}" y="35" width="12" height="10" rx="2" fill="url(#grad-rb)" />'
-        f'<text x="{PAD_LEFT + 177}" y="44" class="legend-lbl">紅藍鍵 (L/R)</text>',
-        f'<rect x="{PAD_LEFT + 260}" y="35" width="12" height="10" rx="2" fill="{COLOR_MF}" />'
-        f'<text x="{PAD_LEFT + 277}" y="44" class="legend-lbl">L2/R2 多指例外</text>',
-        f'<line x1="{PAD_LEFT + 380}" y1="40" x2="{PAD_LEFT + 400}" y2="40" stroke="{COLOR_LEFT_LIGHT}" stroke-width="3" />'
-        f'<line x1="{PAD_LEFT + 404}" y1="40" x2="{PAD_LEFT + 424}" y2="40" stroke="{COLOR_RIGHT_ARC}" stroke-width="3" />'
-        f'<line x1="{PAD_LEFT + 428}" y1="40" x2="{PAD_LEFT + 448}" y2="40" stroke="{COLOR_GREEN}" stroke-width="3" />'
-        f'<text x="{PAD_LEFT + 454}" y="44" class="legend-lbl">藍/紅/綠蛇</text>',
-        f'<rect x="{PAD_LEFT + 530}" y="35" width="12" height="10" rx="2" fill="{COLOR_ERROR}" fill-opacity="0.35" stroke="{COLOR_ERROR}" />'
-        f'<text x="{PAD_LEFT + 547}" y="44" class="legend-lbl">警告/錯誤區間</text>',
+        # Legend items (8-finger palette)
+        f'<rect x="{PAD_LEFT}" y="35" width="10" height="10" rx="2" fill="#2dd4bf" />'
+        f'<rect x="{PAD_LEFT + 12}" y="35" width="10" height="10" rx="2" fill="#fbbf24" />'
+        f'<text x="{PAD_LEFT + 26}" y="44" class="legend-lbl">L0/R0 拇指</text>',
+        f'<rect x="{PAD_LEFT + 100}" y="35" width="10" height="10" rx="2" fill="#38bdf8" />'
+        f'<rect x="{PAD_LEFT + 112}" y="35" width="10" height="10" rx="2" fill="#fb7185" />'
+        f'<text x="{PAD_LEFT + 126}" y="44" class="legend-lbl">L1/R1 食指</text>',
+        f'<rect x="{PAD_LEFT + 200}" y="35" width="10" height="10" rx="2" fill="#818cf8" />'
+        f'<rect x="{PAD_LEFT + 212}" y="35" width="10" height="10" rx="2" fill="#fb923c" />'
+        f'<text x="{PAD_LEFT + 226}" y="44" class="legend-lbl">L2/R2 中指</text>',
+        f'<rect x="{PAD_LEFT + 300}" y="35" width="10" height="10" rx="2" fill="#c084fc" />'
+        f'<rect x="{PAD_LEFT + 312}" y="35" width="10" height="10" rx="2" fill="#e879f9" />'
+        f'<text x="{PAD_LEFT + 326}" y="44" class="legend-lbl">L3/R3 無名</text>',
+        f'<rect x="{PAD_LEFT + 402}" y="35" width="12" height="10" rx="2" fill="url(#grad-rb)" />'
+        f'<text x="{PAD_LEFT + 418}" y="44" class="legend-lbl">紅藍鍵</text>',
+        f'<line x1="{PAD_LEFT + 464}" y1="40" x2="{PAD_LEFT + 482}" y2="40" stroke="{COLOR_LEFT_LIGHT}" stroke-width="3" />'
+        f'<line x1="{PAD_LEFT + 485}" y1="40" x2="{PAD_LEFT + 503}" y2="40" stroke="{COLOR_RIGHT_ARC}" stroke-width="3" />'
+        f'<line x1="{PAD_LEFT + 506}" y1="40" x2="{PAD_LEFT + 524}" y2="40" stroke="{COLOR_GREEN}" stroke-width="3" />'
+        f'<text x="{PAD_LEFT + 530}" y="44" class="legend-lbl">藍/紅/綠蛇</text>',
+        f'<rect x="{PAD_LEFT + 602}" y="35" width="12" height="10" rx="2" fill="{COLOR_ERROR}" fill-opacity="0.35" stroke="{COLOR_ERROR}" />'
+        f'<text x="{PAD_LEFT + 618}" y="44" class="legend-lbl">警告/錯誤</text>',
     ]
 
     # Map holds and arcs by ID for quick lookup
@@ -385,7 +402,7 @@ def _build_3d_payload(chart: AffChart, report: AnalysisReport) -> dict:
     cp = report.charter_paths[0] if report.charter_paths else (report.player_paths[0] if report.player_paths else None)
     pp = report.player_paths[0] if report.player_paths else cp
     kind_map = {"tap": 0, "hold": 1, "arc_chain": 2, "arctap": 3}
-    finger_map = {"L1": 0, "R1": 1, "L2": 2, "R2": 3, "L3": 4, "R3": 5}
+    finger_map = {"L0": 0, "R0": 1, "L1": 2, "R1": 3, "L2": 4, "R2": 5, "L3": 6, "R3": 7}
     tgs = chart.timing_groups
     chains_by_id = {c.chain_id: c for c in build_arc_chains(chart)}
 
@@ -509,26 +526,111 @@ def _build_3d_payload(chart: AffChart, report: AnalysisReport) -> dict:
             bi = max(0, min(n_bins - 1, na.timing // 500))
             bins_p[bi] += na.cost.ergonomic_total
 
+    p_strats: dict[str, dict] = {}
+    if cp is not None and report.player_strategy_paths:
+        for st_key, st_paths in report.player_strategy_paths.items():
+            if not st_paths:
+                continue
+            sp = st_paths[0]
+            f_arr: list[int] = []
+            ho_f_arr: list[int] = []
+            ho_t_arr: list[int] = []
+            st_bins = [0.0] * n_bins
+            for na in cp.ordered_assignments:
+                s_na = sp.assignments.get(na.note_id)
+                if s_na is not None:
+                    f_arr.append(finger_map[s_na.finger.value])
+                    ho_f_arr.append(finger_map[s_na.handover_finger.value] if s_na.handover_finger else -1)
+                    ho_t_arr.append(s_na.handover_timing or 0)
+                    bi = max(0, min(n_bins - 1, s_na.timing // 500))
+                    st_bins[bi] += s_na.cost.ergonomic_total
+                else:
+                    f_arr.append(finger_map[na.finger.value])
+                    ho_f_arr.append(-1)
+                    ho_t_arr.append(0)
+            p_strats[st_key] = {
+                "f": f_arr,
+                "ho_f": ho_f_arr,
+                "ho_t": ho_t_arr,
+                "bins": [round(x, 1) for x in st_bins],
+            }
+
+    default_strat = (
+        pp.player_strategy.value
+        if (pp is not None and pp.player_strategy is not None)
+        else (next(iter(p_strats.keys()), "balanced"))
+    )
+
     base_bpm = 120.0
     for ev in sorted(chart.timings, key=lambda e: e.timing):
         if ev.timing_group == 0 and abs(ev.bpm) > 1e-3:
             base_bpm = abs(ev.bpm)
             break
 
+    s = report.summary
+    two_finger_pct = (1.0 - s.multifinger_ratio) * 100.0
+    align_str = (
+        f"{s.charter_player_alignment_rate * 100.0:.1f}%"
+        if s.charter_player_alignment_rate is not None
+        else "N/A"
+    )
+
     return {
         "chart_id": report.chart_id,
         "base_bpm": round(base_bpm, 2),
+        "audio_offset": int(chart.audio_offset),
         "duration_ms": dur,
         "end_ms": end_ms,
         "has_charter": bool(report.charter_paths),
         "has_player": bool(report.player_paths),
+        "default_strat": default_strat,
+        "stats": {
+            "score": f"{s.flow_quality_score:.1f}",
+            "twof": f"{two_finger_pct:.1f}%",
+            "alt": f"{s.alternation_ratio * 100.0:.1f}%",
+            "cross": f"{s.crosshand_ratio * 100.0:.1f}%",
+            "comply": f"{s.arc_color_compliance_rate * 100.0:.1f}%",
+            "align": align_str,
+        },
         "notes": notes,
         "arcs": arcs,
         "traces": traces,
         "cpts": cpts,
+        "p_strats": p_strats,
         "issues": issues,
+        "combo_times": compute_combo_events(chart),
         "bc": [round(x, 1) for x in bins_c],
         "bp": [round(x, 1) for x in bins_p],
+    }
+
+
+def _empty_3d_payload() -> dict:
+    return {
+        "chart_id": "等待載入譜面",
+        "base_bpm": 120.0,
+        "audio_offset": 0,
+        "duration_ms": 1000,
+        "end_ms": 1000,
+        "has_charter": True,
+        "has_player": True,
+        "default_strat": "balanced",
+        "stats": {
+            "score": "-",
+            "twof": "-",
+            "alt": "-",
+            "cross": "-",
+            "comply": "-",
+            "align": "-",
+        },
+        "notes": [],
+        "arcs": [],
+        "traces": [],
+        "cpts": {},
+        "p_strats": {},
+        "issues": [],
+        "combo_times": [],
+        "bc": [0.0],
+        "bp": [0.0],
     }
 
 
@@ -549,14 +651,20 @@ _HTML_3D_TEMPLATE = """<!DOCTYPE html>
   .tabs, .toolbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
   button, select { padding: 6px 11px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; cursor: pointer; font-size: 12px; font-weight: 600; }
   button.active { background: #0ea5e9; border-color: #0ea5e9; color: #020617; }
+  .strat-btn.active { background: #22c55e; border-color: #22c55e; color: #020617; }
+  .io-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 10px; margin-bottom: 8px; background: #020617; border: 1px dashed #334155; border-radius: 8px; }
+  .io-group { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .num-input { width: 68px; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 5px; padding: 4px 6px; font-size: 12px; font-family: ui-monospace, monospace; }
+  .drop-overlay { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.82); border: 3px dashed #38bdf8; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 700; color: #e0f2fe; z-index: 999; pointer-events: none; }
   main { display: grid; grid-template-columns: 1fr 370px; gap: 14px; padding: 14px 20px; align-items: start; }
   .panel { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; }
   .scrubber-wrap { margin-bottom: 10px; }
   .scrubber-wrap input[type=range] { width: 100%; accent-color: #0ea5e9; cursor: pointer; }
-  canvas { display: block; width: 100%; border-radius: 8px; background: #020617; border: 1px solid #1e293b; touch-action: none; }
+  canvas { display: block; width: 100%; border-radius: 8px; background: #020617; border: 1px solid #1e293b; touch-action: none; outline: none; }
+  canvas:focus { border-color: #38bdf8; }
   #canvas-heatmap { height: 64px; margin-bottom: 6px; cursor: pointer; touch-action: auto; }
   #canvas-3d { height: 500px; cursor: grab; }
-  .sidebar { max-height: 670px; overflow-y: auto; }
+  .sidebar { max-height: 710px; overflow-y: auto; }
   .sidebar h2 { margin: 0 0 10px 0; font-size: 14px; color: #f1f5f9; }
   .issue-card { display: block; width: 100%; text-align: left; background: #1e293b; border: 1px solid #334155; border-left: 4px solid #38bdf8; border-radius: 8px; padding: 9px; margin-bottom: 8px; color: #e2e8f0; cursor: pointer; font-weight: 400; }
   .issue-card.sev-error { border-left-color: #ef4444; }
@@ -570,29 +678,52 @@ _HTML_3D_TEMPLATE = """<!DOCTYPE html>
   .msg { font-size: 12px; line-height: 1.45; }
   .sug { margin-top: 6px; padding-top: 6px; border-top: 1px solid #334155; font-size: 11px; color: #cbd5e1; }
   .snippet { background: #020617; padding: 5px; border-radius: 4px; font-size: 10px; overflow-x: auto; margin: 4px 0 0 0; color: #93c5fd; }
-  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #94a3b8; margin-top: 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: #94a3b8; margin-top: 8px; align-items: center; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 2px; vertical-align: middle; }
   .hidden { display: none; }
   .mono { font-family: ui-monospace, monospace; font-size: 12px; color: #cbd5e1; }
   @media (max-width: 960px) { main { grid-template-columns: 1fr; } .sidebar { max-height: none; } }
 </style>
 </head>
 <body>
+<div id="drop-overlay" class="drop-overlay hidden">放開以載入 .aff 譜面或 .ogg / .mp3 / .wav 音訊</div>
 <header>
   <div>
-    <h1>ArcCreate 3D 手序審譜視覺化 — __TITLE__</h1>
+    <h1 id="app-title">ArcCreate 3D 手序審譜視覺化 — __TITLE__</h1>
     <div class="stats">
-      <span class="stat">流暢評分<b>__SCORE__</b></span>
-      <span class="stat">雙指覆蓋率<b>__TWOF__</b></span>
-      <span class="stat">交互交替率<b>__ALT__</b></span>
-      <span class="stat">反手比例<b>__CROSS__</b></span>
-      <span class="stat">蛇色合規率<b>__COMPLY__</b></span>
-      <span class="stat">正攻/實戰一致<b>__ALIGN__</b></span>
+      <span class="stat">流暢評分<b id="stat-score">__SCORE__</b></span>
+      <span class="stat">雙指覆蓋率<b id="stat-twof">__TWOF__</b></span>
+      <span class="stat">交互交替率<b id="stat-alt">__ALT__</b></span>
+      <span class="stat">反手比例<b id="stat-cross">__CROSS__</b></span>
+      <span class="stat">蛇色合規率<b id="stat-comply">__COMPLY__</b></span>
+      <span class="stat">正攻/實戰一致<b id="stat-align">__ALIGN__</b></span>
     </div>
   </div>
-  __TOGGLE__
+  <div id="mode-toggle-wrap">__TOGGLE__</div>
 </header>
 <main>
   <section class="panel">
+    <div class="io-bar">
+      <div class="io-group">
+        <input id="file-aff" type="file" accept=".aff,.txt" class="hidden" />
+        <button id="btn-load-aff" type="button">📂 載入 .aff</button>
+        <select id="sel-device" title="設備模型">
+          <option value="tablet_index" selected>平板多指</option>
+          <option value="phone_thumb">手機拇指</option>
+        </select>
+        <button id="btn-download-html" type="button" title="下載離線單檔 HTML 預覽">💾 下載 HTML</button>
+        <button id="btn-download-json" type="button" title="匯出目前分析 JSON 資料">⬇ 匯出 JSON</button>
+        <span id="upload-status" class="mono" style="color:#94a3b8;">可拖曳 .aff / .ogg 至頁面</span>
+      </div>
+      <div class="io-group">
+        <input id="file-audio" type="file" accept="audio/*,.ogg,.mp3,.wav,.m4a" class="hidden" />
+        <button id="btn-load-audio" type="button">🎵 載入音訊</button>
+        <span id="audio-name" class="mono" style="color:#94a3b8;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+        <label class="mono" style="display:inline-flex;align-items:center;gap:4px;">Offset(ms)<input id="num-offset" class="num-input" type="number" step="5" value="0" /></label>
+        <label class="mono" style="display:inline-flex;align-items:center;gap:4px;">音量<input id="rng-vol" type="range" min="0" max="1" step="0.05" value="0.7" style="width:60px;accent-color:#22c55e;" /></label>
+        <audio id="audio-el" preload="auto"></audio>
+      </div>
+    </div>
     <div class="toolbar" style="justify-content:space-between;margin-bottom:8px;">
       <div class="toolbar">
         <button id="btn-play" type="button" class="active">▶ 播放</button>
@@ -600,11 +731,17 @@ _HTML_3D_TEMPLATE = """<!DOCTYPE html>
         <button id="btn-next" type="button">+1/4拍 ▶</button>
         <select id="sel-speed"><option value="1">播放 1.0x</option><option value="0.5" selected>播放 0.5x</option><option value="0.25">播放 0.25x</option></select>
         <select id="sel-ns"><option value="1">流速 1.0x</option><option value="1.5" selected>流速 1.5x</option><option value="2">流速 2.0x</option></select>
+        <span id="strat-bar" class="toolbar hidden" style="margin-left:4px;">
+          <button type="button" class="strat-btn active" data-strat="balanced">整體最好</button>
+          <button type="button" class="strat-btn" data-strat="min_movement">最少位移</button>
+          <button type="button" class="strat-btn" data-strat="min_jack">最少爆發</button>
+          <button type="button" class="strat-btn" data-strat="min_crosshand">最少反手</button>
+        </span>
       </div>
-      <div class="mono"><span id="readout-time">00:00.000</span> · <span id="readout-cross">正常手位</span></div>
+      <div class="mono"><span id="readout-time">00:00.000</span> · <span id="readout-cross">正常手位</span> · Combo <b id="readout-combo" style="color:#38bdf8;">0 / 0</b></div>
     </div>
     <div class="scrubber-wrap">
-      <canvas id="canvas-heatmap"></canvas>
+      <canvas id="canvas-heatmap" tabindex="0"></canvas>
       <input id="scrubber" type="range" min="0" max="1000" step="10" value="0" />
     </div>
     <div class="toolbar" style="justify-content:space-between;margin-bottom:8px;">
@@ -613,43 +750,54 @@ _HTML_3D_TEMPLATE = """<!DOCTYPE html>
         <button type="button" class="cam-btn" data-cam="gameplay">🎮 遊玩正視</button>
         <button type="button" class="cam-btn" data-cam="top">⬆️ 俯視</button>
         <button type="button" id="btn-cam-reset">重置視角</button>
-        <select id="sel-labels"><option value="off" selected>標籤: 隱藏</option><option value="special">標籤: 僅多指/分歧</option><option value="all">標籤: 顯示 L1/R1</option></select>
+        <select id="sel-labels"><option value="off" selected>標籤: 隱藏</option><option value="special">標籤: 僅多指/分歧</option><option value="all">標籤: 顯示全部指</option></select>
         <button type="button" id="btn-rb" class="active">◐ 紅藍鍵</button>
         <label class="mono" style="display:inline-flex;align-items:center;gap:4px;">手大小<input id="rng-hand-size" type="range" min="0.4" max="1.6" step="0.1" value="1.0" style="width:64px;accent-color:#0ea5e9;" /></label>
         <label class="mono" style="display:inline-flex;align-items:center;gap:4px;">手透明<input id="rng-hand-alpha" type="range" min="0" max="1" step="0.05" value="0.85" style="width:64px;accent-color:#0ea5e9;" /></label>
       </div>
-      <span id="cam-readout" class="mono">拖拽旋轉 · 滾輪縮放</span>
+      <span id="cam-readout" class="mono">Space 播放/暫停 · ←/→ 1/4拍 (Shift 整拍 / Alt 20ms) · 拖拽旋轉 · 滾輪縮放</span>
     </div>
     <div id="view-charter" class="__CLS_C__"></div>
     <div id="view-player" class="__CLS_P__"></div>
-    <canvas id="canvas-3d"></canvas>
+    <canvas id="canvas-3d" tabindex="0"></canvas>
     <div class="legend">
-      <span>● L1/R1 食指（天鍵/高蛇）</span>
-      <span>● L2/R2 大拇指（地鍵/Hold/低位）</span>
-      <span>L1→L2 / R1→L1 Hold 中途換指／換手接替</span>
+      <span><i class="dot" style="background:#2dd4bf"></i>L0 / <i class="dot" style="background:#fbbf24"></i>R0 大拇指</span>
+      <span><i class="dot" style="background:#38bdf8"></i>L1 / <i class="dot" style="background:#fb7185"></i>R1 食指</span>
+      <span><i class="dot" style="background:#818cf8"></i>L2 / <i class="dot" style="background:#fb923c"></i>R2 中指</span>
+      <span><i class="dot" style="background:#c084fc"></i>L3 / <i class="dot" style="background:#e879f9"></i>R3 無名指</span>
+      <span>L1→L0 / R1→L1 Hold 中途換指／換手接替</span>
       <span>◐ 紅藍鍵（正攻左右手皆可）</span>
-      <span>--- 黑線 / 地面陰影 / 高度光束</span>
       <span>⚡ 正攻/實戰分歧</span>
     </div>
   </section>
   <aside class="panel sidebar">
-    <h2>審譜問題與建議 (__ISSUE_COUNT__ 筆)</h2>
-    __ISSUES__
+    <h2 id="issue-heading">審譜問題與建議 (__ISSUE_COUNT__ 筆)</h2>
+    <div id="issues-list">__ISSUES__</div>
   </aside>
 </main>
 <script>
-const CHART_DATA = __PAYLOAD__;
-const FINGERS = ['L1', 'R1', 'L2', 'R2', 'L3', 'R3'];
-const FINGER_ROLE = ['左食指', '右食指', '左拇指', '右拇指', '左中指', '右中指'];
+let CHART_DATA = /*__CHART_DATA_START__*/__PAYLOAD__/*__CHART_DATA_END__*/;
+const FINGERS = ['L0', 'R0', 'L1', 'R1', 'L2', 'R2', 'L3', 'R3'];
+const FINGER_ROLE = ['左大拇指', '右大拇指', '左食指', '右食指', '左中指', '右中指', '左無名指', '右無名指'];
+const FINGER_COLORS = ['#2dd4bf', '#fbbf24', '#38bdf8', '#fb7185', '#818cf8', '#fb923c', '#c084fc', '#e879f9'];
 const CAM_PRESETS = {
   orbit: { yaw: -24 * Math.PI / 180, pitch: 25 * Math.PI / 180, dist: 31 },
   gameplay: { yaw: 0, pitch: 22 * Math.PI / 180, dist: 28 },
   top: { yaw: 0, pitch: 58 * Math.PI / 180, dist: 36 },
 };
 const LANE_W = 4.25, NEAR_Z = 1.2, TARGET = { x: 0, y: 2.3, z: 14.0 };
-const maxT = Math.max(CHART_DATA.end_ms || CHART_DATA.duration_ms || 1000, 1000);
+let maxT = Math.max(CHART_DATA.end_ms || CHART_DATA.duration_ms || 1000, 1000);
+let baseBeatMs = 60000 / (CHART_DATA.base_bpm || 120);
+let connPairs = [];
+let _edgeOffCache = {};
+let audioUrl = null;
+let audioLoaded = false;
+let audioOffsetMs = CHART_DATA.audio_offset || 0;
+const audioEl = document.getElementById('audio-el');
+audioEl.volume = 0.7;
 const state = {
   mode: '__DEFAULT_MODE__',
+  playerStrategy: CHART_DATA.default_strat || 'balanced',
   t: 0, playing: false, speed: 0.5, noteSpeed: 1.5, labelMode: 'off', showRedBlue: true, handSize: 1.0, handOpacity: 0.85,
   selectedIssueId: null, lastFrameTs: 0,
   yaw: CAM_PRESETS.orbit.yaw, pitch: CAM_PRESETS.orbit.pitch, dist: CAM_PRESETS.orbit.dist,
@@ -657,23 +805,53 @@ const state = {
 };
 const scrubber = document.getElementById('scrubber');
 scrubber.max = String(maxT);
-const connPairs = [];
-(function() {
-  const onsets = CHART_DATA.notes.filter(n => n[2] === 0 || n[2] === 3).sort((a, b) => a[0] - b[0]);
+const numOffset = document.getElementById('num-offset');
+numOffset.value = String(audioOffsetMs);
+const uploadStatus = document.getElementById('upload-status');
+const audioNameEl = document.getElementById('audio-name');
+const stratBar = document.getElementById('strat-bar');
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function rebuildConnPairs() {
+  connPairs = [];
+  const onsets = (CHART_DATA.notes || []).filter(n => n[2] === 0 || n[2] === 3).sort((a, b) => a[0] - b[0]);
   for (let i = 0; i < onsets.length; i++) {
     for (let j = i + 1; j < onsets.length; j++) {
       if (onsets[j][0] - onsets[i][0] > 5) break;
       connPairs.push([onsets[i][0], onsets[i][3], onsets[i][4], onsets[j][3], onsets[j][4]]);
     }
   }
-})();
+}
+function updateStratBar() {
+  const hasMulti = CHART_DATA.p_strats && Object.keys(CHART_DATA.p_strats).length > 1;
+  stratBar.classList.toggle('hidden', !(state.mode === 'player' && hasMulti));
+  document.querySelectorAll('.strat-btn').forEach(b => b.classList.toggle('active', b.dataset.strat === state.playerStrategy));
+}
+rebuildConnPairs();
 function fmtTime(ms) {
   const s = Math.max(0, Math.round(ms));
   return String(Math.floor(s / 60000)).padStart(2, '0') + ':' +
     String(Math.floor((s % 60000) / 1000)).padStart(2, '0') + '.' + String(s % 1000).padStart(3, '0');
 }
-function noteFinger(n) { return state.mode === 'charter' ? n[7] : n[8]; }
-function fingerColor(fid) { return fid >= 2 ? '#f59e0b' : ((fid === 0 || fid === 4) ? '#38bdf8' : '#fb7185'); }
+function isLeftFinger(fid) { return (fid % 2) === 0; }
+function isPrimaryFinger(fid) { return fid === 2 || fid === 3; }
+function activeStratData() {
+  if (state.mode !== 'player' || !CHART_DATA.p_strats) return null;
+  return CHART_DATA.p_strats[state.playerStrategy] || null;
+}
+function noteFingerIdx(n, idx) {
+  if (state.mode === 'charter') return n[7];
+  const sd = activeStratData();
+  return (sd && sd.f && idx < sd.f.length) ? sd.f[idx] : n[8];
+}
+function noteHandover(n, idx) {
+  if (state.mode === 'charter') return { f: n[15] == null ? -1 : n[15], t: n[16] || 0 };
+  const sd = activeStratData();
+  if (sd && sd.ho_f && idx < sd.ho_f.length) return { f: sd.ho_f[idx], t: sd.ho_t[idx] || 0 };
+  return { f: n[17] == null ? -1 : n[17], t: n[18] || 0 };
+}
+function fingerColor(fid) { return FINGER_COLORS[fid] || '#38bdf8'; }
 const smooth01 = u => { const c = Math.max(0, Math.min(1, u)); return c * c * (3 - 2 * c); };
 function prepCanvas(canvas) {
   const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
@@ -737,25 +915,35 @@ function sampleChainPts(pts, tMs) {
   }
   return { nx: pts[last + 1], ny: pts[last + 2] };
 }
-function isLeftFinger(fid) { return fid === 0 || fid === 2 || fid === 4; }
-const _edgeOffCache = {};
 function computeEdgeOffsets() {
-  const m = state.mode;
-  if (_edgeOffCache[m]) return _edgeOffCache[m];
+  const key = state.mode + ':' + state.playerStrategy;
+  if (_edgeOffCache[key]) return _edgeOffCache[key];
   const notes = CHART_DATA.notes;
   const off = new Array(notes.length).fill(0);
+  const _pairOff = (fi, fj) => {
+    const li = isLeftFinger(fi), lj = isLeftFinger(fj);
+    if (li !== lj) return li ? -0.28 : 0.28;
+    if (fi !== fj) {
+      // Same-hand alternating trill edge offset (e.g. R1 left / R2 right, L1 right / L2 left)
+      const ri = Math.floor(fi / 2), rj = Math.floor(fj / 2);
+      if (ri !== rj) {
+        if (li) return ri < rj ? 0.26 : -0.26;
+        return ri < rj ? -0.26 : 0.26;
+      }
+    }
+    return 0;
+  };
   for (let i = 0; i < notes.length; i++) {
     const n = notes[i];
     if (n[2] === 2) continue;
-    const fi = noteFinger(n);
-    const li = isLeftFinger(fi);
+    const fi = noteFingerIdx(n, i);
     for (let j = i - 1; j >= 0; j--) {
       const o = notes[j];
       if (n[0] - o[0] > 165) break;
       if (o[2] === 2) continue;
-      if (Math.abs(o[3] - n[3]) <= 0.20 && Math.abs(o[4] - n[4]) <= 0.20 && isLeftFinger(noteFinger(o)) !== li) {
-        off[i] = li ? -0.28 : 0.28;
-        break;
+      if (Math.abs(o[3] - n[3]) <= 0.20 && Math.abs(o[4] - n[4]) <= 0.20) {
+        const d = _pairOff(fi, noteFingerIdx(o, j));
+        if (d !== 0) { off[i] = d; break; }
       }
     }
     if (off[i] !== 0) continue;
@@ -763,13 +951,13 @@ function computeEdgeOffsets() {
       const o = notes[j];
       if (o[0] - n[0] > 165) break;
       if (o[2] === 2) continue;
-      if (Math.abs(o[3] - n[3]) <= 0.20 && Math.abs(o[4] - n[4]) <= 0.20 && isLeftFinger(noteFinger(o)) !== li) {
-        off[i] = li ? -0.28 : 0.28;
-        break;
+      if (Math.abs(o[3] - n[3]) <= 0.20 && Math.abs(o[4] - n[4]) <= 0.20) {
+        const d = _pairOff(fi, noteFingerIdx(o, j));
+        if (d !== 0) { off[i] = d; break; }
       }
     }
   }
-  _edgeOffCache[m] = off;
+  _edgeOffCache[key] = off;
   return off;
 }
 function interpHandAt(fid, tMs) {
@@ -778,13 +966,12 @@ function interpHandAt(fid, tMs) {
   const edgeOff = computeEdgeOffsets();
   for (let idx = 0; idx < notes.length; idx++) {
     const n = notes[idx];
-    const nf = noteFinger(n);
+    const nf = noteFingerIdx(n, idx);
     const eo = edgeOff[idx] || 0;
-    const hoFid = state.mode === 'charter' ? (n[15] == null ? -1 : n[15]) : (n[17] == null ? -1 : n[17]);
-    const hoT = state.mode === 'charter' ? (n[16] || 0) : (n[18] || 0);
-    if (hoFid >= 0 && hoT > n[0]) {
-      if (nf === fid && n[0] <= tMs && tMs <= hoT) return { nx: n[3] + eo, ny: n[4], active: true };
-      if (hoFid === fid && hoT - 35 <= tMs && tMs <= n[1]) return { nx: n[3] + eo, ny: n[4], active: true };
+    const ho = noteHandover(n, idx);
+    if (ho.f >= 0 && ho.t > n[0]) {
+      if (nf === fid && n[0] <= tMs && tMs <= ho.t) return { nx: n[3] + eo, ny: n[4], active: true };
+      if (ho.f === fid && ho.t - 35 <= tMs && tMs <= n[1]) return { nx: n[3] + eo, ny: n[4], active: true };
       continue;
     }
     if (nf !== fid) continue;
@@ -799,25 +986,25 @@ function interpHandAt(fid, tMs) {
   let prev = null, prevIdx = -1, prevEnd = -1, next = null, nextIdx = -1, nextStart = 1e12;
   for (let idx = 0; idx < notes.length; idx++) {
     const n = notes[idx];
-    const nf = noteFinger(n);
-    const hoFid = state.mode === 'charter' ? (n[15] == null ? -1 : n[15]) : (n[17] == null ? -1 : n[17]);
-    const hoT = state.mode === 'charter' ? (n[16] || 0) : (n[18] || 0);
+    const nf = noteFingerIdx(n, idx);
+    const ho = noteHandover(n, idx);
     if (nf === fid) {
-      const effEnd = (hoFid >= 0 && hoT > n[0]) ? hoT : n[1];
+      const effEnd = (ho.f >= 0 && ho.t > n[0]) ? ho.t : n[1];
       if (effEnd <= tMs) {
         if (!prev || effEnd > prevEnd || (effEnd === prevEnd && n[0] > prev[0])) { prev = n; prevIdx = idx; prevEnd = effEnd; }
       } else if (n[0] > tMs && n[0] < nextStart) {
         next = n; nextIdx = idx; nextStart = n[0];
       }
-    } else if (hoFid === fid && hoT > n[0]) {
+    } else if (ho.f === fid && ho.t > n[0]) {
       if (n[1] <= tMs) {
-        if (!prev || n[1] > prevEnd || (n[1] === prevEnd && hoT > prev[0])) { prev = n; prevIdx = idx; prevEnd = n[1]; }
-      } else if (hoT - 35 > tMs && hoT - 35 < nextStart) {
-        next = n; nextIdx = idx; nextStart = hoT - 35;
+        if (!prev || n[1] > prevEnd || (n[1] === prevEnd && ho.t > prev[0])) { prev = n; prevIdx = idx; prevEnd = n[1]; }
+      } else if (ho.t - 35 > tMs && ho.t - 35 < nextStart) {
+        next = n; nextIdx = idx; nextStart = ho.t - 35;
       }
     }
   }
   const isLeft = isLeftFinger(fid);
+  const isPrim = isPrimaryFinger(fid);
   const homeX = isLeft ? -0.85 : 0.85, homeY = 0.22;
   if (prev && next) {
     const pEnd = prevEnd, peo = prev[2] === 2 ? 0 : (edgeOff[prevIdx] || 0), neo = next[2] === 2 ? 0 : (edgeOff[nextIdx] || 0);
@@ -834,7 +1021,7 @@ function interpHandAt(fid, tMs) {
       const u = smooth01((tMs - leadStart) / 170);
       return { nx: px + (nx - px) * u, ny: py + (ny - py) * u, active };
     }
-    if (fid >= 2 && tMs - pEnd > 260 && nextStart - tMs > 200) return null;
+    if (!isPrim && tMs - pEnd > 260 && nextStart - tMs > 200) return null;
     if (tMs - pEnd <= 260) return { nx: px, ny: py, active: tMs - pEnd <= 55 };
     if (tMs - pEnd <= 600) {
       const u = smooth01((tMs - pEnd - 260) / 340);
@@ -849,27 +1036,28 @@ function interpHandAt(fid, tMs) {
   if (prev) {
     const pEnd = prevEnd, peo = prev[2] === 2 ? 0 : (edgeOff[prevIdx] || 0);
     const px = prev[5] + peo, py = prev[6];
-    if (fid >= 2 && tMs - pEnd > 260) return null;
+    if (!isPrim && tMs - pEnd > 260) return null;
     if (tMs - pEnd <= 260) return { nx: px, ny: py, active: tMs - pEnd <= 55 };
     const u = smooth01((tMs - pEnd - 260) / 340);
     return { nx: px + (homeX - px) * u, ny: py + (homeY - py) * u, active: false };
   }
   if (next) {
     const neo = next[2] === 2 ? 0 : (edgeOff[nextIdx] || 0);
-    if (fid >= 2 && nextStart - tMs > 200) return null;
+    if (!isPrim && nextStart - tMs > 200) return null;
     if (tMs >= nextStart - 170) {
       const u = smooth01((tMs - (nextStart - 170)) / 170);
       return { nx: homeX + (next[3] + neo - homeX) * u, ny: homeY + (next[4] - homeY) * u, active: nextStart - tMs <= 55 };
     }
-    return fid >= 2 ? null : { nx: homeX, ny: homeY, active: false };
+    return !isPrim ? null : { nx: homeX, ny: homeY, active: false };
   }
-  return fid >= 2 ? null : { nx: homeX, ny: homeY, active: false };
+  return !isPrim ? null : { nx: homeX, ny: homeY, active: false };
 }
 function drawHeatmap() {
   const { ctx, w, h } = prepCanvas(document.getElementById('canvas-heatmap'));
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#020617'; ctx.fillRect(0, 0, w, h);
-  const bins = state.mode === 'charter' ? CHART_DATA.bc : CHART_DATA.bp;
+  const sd = activeStratData();
+  const bins = state.mode === 'charter' ? CHART_DATA.bc : ((sd && sd.bins) ? sd.bins : CHART_DATA.bp);
   const cap = Math.min(Math.max(...CHART_DATA.bc, ...CHART_DATA.bp, 10), 260);
   const bw = w / bins.length;
   CHART_DATA.issues.forEach(i => {
@@ -934,10 +1122,10 @@ function draw3D() {
     quad([[-8.5, 0.015, z0], [8.5, 0.015, z0], [8.5, 0.015, z1], [-8.5, 0.015, z1]], col, sel ? 0.28 : 0.08, sel ? col : null, 1.8);
   });
   const list = [];
-  CHART_DATA.notes.forEach(n => {
+  CHART_DATA.notes.forEach((n, idx) => {
     if (n[2] !== 1 || n[1] < tLo || n[0] > tHi) return;
     const isRB = state.mode === 'charter' && state.showRedBlue && n[14] === 1;
-    const fc = fingerColor(noteFinger(n)), wx = n[3] * LANE_W, z0 = Math.max(0, tToZ(n[0])), z1 = Math.min(zFar, tToZ(n[1]));
+    const fc = fingerColor(noteFingerIdx(n, idx)), wx = n[3] * LANE_W, z0 = Math.max(0, tToZ(n[0])), z1 = Math.min(zFar, tToZ(n[1]));
     if (z1 <= z0) return;
     const ha = (n[0] <= state.t && state.t <= n[1]) ? 0.65 : 0.42;
     list.push({ z: cam.toCam(wx, 0.03, (z0 + z1) * 0.5).z, draw: () => {
@@ -980,10 +1168,11 @@ function draw3D() {
     }
   });
   const badges = [];
-  CHART_DATA.notes.forEach(n => {
+  CHART_DATA.notes.forEach((n, idx) => {
     if (n[0] < tLo || n[0] > tHi) return;
     const isRB = state.mode === 'charter' && state.showRedBlue && n[14] === 1;
-    const fid = noteFinger(n), fc = fingerColor(fid), wx = n[3] * LANE_W, wy = n[4] * LANE_W, wz = tToZ(n[0]);
+    const fid = noteFingerIdx(n, idx), fc = fingerColor(fid), wx = n[3] * LANE_W, wy = n[4] * LANE_W, wz = tToZ(n[0]);
+    const isAux = !isPrimaryFinger(fid);
     const mc = cam.toCam(wx, wy, wz);
     if (mc.z < NEAR_Z) return;
     list.push({ z: mc.z, draw: () => {
@@ -992,7 +1181,7 @@ function draw3D() {
           quad([[wx - 1.7, 0.08, wz - 0.5], [wx, 0.08, wz - 0.5], [wx, 0.08, wz + 0.5], [wx - 1.7, 0.08, wz + 0.5]], '#38bdf8', 0.94, '#f8fafc', 1.0);
           quad([[wx, 0.08, wz - 0.5], [wx + 1.7, 0.08, wz - 0.5], [wx + 1.7, 0.08, wz + 0.5], [wx, 0.08, wz + 0.5]], '#fb7185', 0.94, '#f8fafc', 1.0);
         } else {
-          quad([[wx - 1.7, 0.08, wz - 0.5], [wx + 1.7, 0.08, wz - 0.5], [wx + 1.7, 0.08, wz + 0.5], [wx - 1.7, 0.08, wz + 0.5]], fc, 0.92, fid >= 2 ? '#f59e0b' : '#f8fafc', 1.2);
+          quad([[wx - 1.7, 0.08, wz - 0.5], [wx + 1.7, 0.08, wz - 0.5], [wx + 1.7, 0.08, wz + 0.5], [wx - 1.7, 0.08, wz + 0.5]], fc, 0.92, isAux ? '#fef08a' : '#f8fafc', isAux ? 1.8 : 1.1);
         }
       } else if (n[2] === 3) {
         line([wx, 0, wz], [wx, wy, wz], isRB ? '#94a3b8' : fc, 1, 0.25, [3, 3]);
@@ -1012,10 +1201,11 @@ function draw3D() {
           quad([[wx, wy + 0.5, wz], [wx + 1.0, wy, wz], [wx, wy - 0.5, wz], [wx - 1.0, wy, wz]], fc, 0.92, '#f8fafc', 1.4);
         }
       }
-      const div = n[7] !== n[8];
-      const hoFid = state.mode === 'charter' ? (n[15] == null ? -1 : n[15]) : (n[17] == null ? -1 : n[17]);
-      const showLbl = state.labelMode === 'all' || (state.labelMode === 'special' && (fid >= 2 || div || isRB || hoFid >= 0));
-      if (showLbl && mc.z < 58) badges.push({ p: cam.projectCam(mc), fid, fc, div, isRB, hoFid, kind: n[2] });
+      const cFid = n[7], pFid = activeStratData() ? noteFingerIdx(n, idx) : n[8];
+      const div = cFid !== pFid;
+      const ho = noteHandover(n, idx);
+      const showLbl = state.labelMode === 'all' || (state.labelMode === 'special' && (isAux || div || isRB || ho.f >= 0));
+      if (showLbl && mc.z < 58) badges.push({ p: cam.projectCam(mc), fid, fc, div, isRB, hoFid: ho.f, kind: n[2] });
     } });
   });
   list.sort((a, b) => b.z - a.z); list.forEach(item => item.draw());
@@ -1025,7 +1215,7 @@ function draw3D() {
   badges.sort((a, b) => b.p.z - a.p.z);
   ctx.font = 'bold 12px ui-monospace, monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   badges.forEach(b => {
-    const baseTxt = b.isRB ? (b.fid >= 2 ? 'L2/R2' : 'L/R') : (b.hoFid >= 0 ? (FINGERS[b.fid] + '→' + FINGERS[b.hoFid]) : FINGERS[b.fid]);
+    const baseTxt = b.isRB ? (b.fid < 2 ? 'L0/R0' : (b.fid < 4 ? 'L/R' : FINGERS[b.fid])) : (b.hoFid >= 0 ? (FINGERS[b.fid] + '→' + FINGERS[b.hoFid]) : FINGERS[b.fid]);
     const txt = baseTxt + (b.div ? '⚡' : ''), tw = ctx.measureText(txt).width + 8, by = b.p.y - (b.kind === 3 ? 14 : 11);
     if (b.isRB) {
       ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.roundRect(b.p.x - tw / 2, by - 9, tw / 2, 18, [5, 0, 0, 5]); ctx.fill();
@@ -1036,14 +1226,25 @@ function draw3D() {
     ctx.fillStyle = '#020617'; ctx.fillText(txt, b.p.x, by + 0.5);
   });
   const hands = [];
-  for (let fid = 0; fid < 4; fid++) { const hp = interpHandAt(fid, state.t); if (hp) hands.push({ fid, ...hp }); }
-  const l1 = hands.find(h => h.fid === 0), r1 = hands.find(h => h.fid === 1);
+  for (let fid = 0; fid < 8; fid++) { const hp = interpHandAt(fid, state.t); if (hp) hands.push({ fid, ...hp }); }
+  const l1 = hands.find(h => h.fid === 2), r1 = hands.find(h => h.fid === 3);
   const crossEl = document.getElementById('readout-cross');
   if (l1 && r1 && l1.nx > r1.nx + 0.05) {
     crossEl.textContent = '反手深度 ' + (l1.nx - r1.nx).toFixed(2) + ' 軌寬';
     line([l1.nx * LANE_W, l1.ny * LANE_W, 0], [r1.nx * LANE_W, r1.ny * LANE_W, 0], '#f59e0b', 2.5, 0.9, [6, 4]);
   } else { crossEl.textContent = '正常手位'; }
   if (state.handOpacity > 0.01) {
+    // Draw subtle same-hand skeleton connector lines between simultaneously active fingers
+    for (const isL of [true, false]) {
+      const grp = hands.filter(hd => isLeftFinger(hd.fid) === isL && (hd.active || !isPrimaryFinger(hd.fid)));
+      if (grp.length >= 2) {
+        const anchor = grp.find(hd => isPrimaryFinger(hd.fid)) || grp[0];
+        grp.forEach(hd => {
+          if (hd === anchor) return;
+          line([anchor.nx * LANE_W, anchor.ny * LANE_W, 0], [hd.nx * LANE_W, hd.ny * LANE_W, 0], isL ? '#7dd3fc' : '#fda4af', 1.8, 0.55 * state.handOpacity, [4, 3]);
+        });
+      }
+    }
     hands.forEach(hd => {
       const wx = hd.nx * LANE_W, wy = hd.ny * LANE_W, cp = cam.toCam(wx, wy, 0);
       if (cp.z < NEAR_Z) return;
@@ -1061,11 +1262,40 @@ function draw3D() {
       ctx.restore();
     });
   }
+  const comboNow = comboAt(state.t);
+  const comboMax = (CHART_DATA.combo_times || []).length;
+  if (comboMax > 0) {
+    ctx.save();
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    ctx.font = '800 32px ui-monospace, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
+    ctx.fillText(String(comboNow), w - 20, 14);
+    ctx.font = '700 11px ui-monospace, system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.90)';
+    ctx.fillText('COMBO / ' + comboMax, w - 20, 48);
+    ctx.restore();
+  }
   ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+}
+function comboAt(tMs) {
+  const arr = CHART_DATA.combo_times;
+  if (!arr || !arr.length) return 0;
+  let lo = 0, hi = arr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid] <= tMs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }
 function drawAll() {
   document.getElementById('readout-time').textContent = fmtTime(state.t);
-  document.getElementById('cam-readout').textContent = 'Yaw ' + Math.round(state.yaw * 180 / Math.PI) + '° · Pitch ' + Math.round(state.pitch * 180 / Math.PI) + '°';
+  const cEl = document.getElementById('readout-combo');
+  if (cEl) {
+    const arr = CHART_DATA.combo_times || [];
+    cEl.textContent = comboAt(state.t) + ' / ' + arr.length;
+  }
   drawHeatmap(); draw3D();
 }
 function switchMode(mode) {
@@ -1076,13 +1306,56 @@ function switchMode(mode) {
   const vc = document.getElementById('view-charter'), vp = document.getElementById('view-player');
   if (vc) vc.classList.toggle('hidden', mode !== 'charter');
   if (vp) vp.classList.toggle('hidden', mode !== 'player');
+  updateStratBar();
+  drawAll();
+}
+function switchStrategy(strat) {
+  if (!CHART_DATA.p_strats || !CHART_DATA.p_strats[strat]) return;
+  state.playerStrategy = strat;
+  updateStratBar();
+  drawAll();
+}
+function syncAudioToChart(autoPlay) {
+  if (!audioLoaded) return;
+  const targetSec = (state.t + audioOffsetMs) / 1000;
+  const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 1e9;
+  audioEl.playbackRate = state.speed;
+  if (targetSec >= 0 && targetSec < dur) {
+    if (Math.abs(audioEl.currentTime - targetSec) > 0.04) {
+      try { audioEl.currentTime = targetSec; } catch (_) {}
+    }
+    if (autoPlay && state.playing && audioEl.paused) {
+      audioEl.play().catch(() => {});
+    }
+  } else {
+    if (!audioEl.paused) audioEl.pause();
+  }
+}
+function togglePlay() {
+  state.playing = !state.playing;
+  const btn = document.getElementById('btn-play');
+  if (btn) btn.textContent = state.playing ? '⏸ 暫停' : '▶ 播放';
+  if (state.playing) {
+    state.lastFrameTs = 0;
+    syncAudioToChart(true);
+    requestAnimationFrame(tick);
+  } else if (audioLoaded && !audioEl.paused) {
+    audioEl.pause();
+  }
+}
+function stepTime(deltaMs) {
+  state.t = Math.max(0, Math.min(maxT, state.t + deltaMs));
+  scrubber.value = String(Math.round(state.t));
+  syncAudioToChart(state.playing);
   drawAll();
 }
 function jumpToIssue(issueId) {
-  const iss = CHART_DATA.issues.find(x => x.id === issueId);
+  const iss = (CHART_DATA.issues || []).find(x => x.id === issueId);
   if (!iss) return;
   state.selectedIssueId = issueId; state.t = iss.t0; state.playing = false;
   document.getElementById('btn-play').textContent = '▶ 播放';
+  if (audioLoaded && !audioEl.paused) audioEl.pause();
+  syncAudioToChart(false);
   scrubber.value = String(iss.t0);
   document.querySelectorAll('.issue-card').forEach(el => el.classList.toggle('selected', el.dataset.id === issueId));
   drawAll();
@@ -1090,11 +1363,142 @@ function jumpToIssue(issueId) {
 function tick(ts) {
   if (!state.playing) return;
   if (!state.lastFrameTs) state.lastFrameTs = ts;
-  state.t += (ts - state.lastFrameTs) * state.speed;
+  const dt = (ts - state.lastFrameTs) * state.speed;
   state.lastFrameTs = ts;
-  if (state.t > maxT) state.t = 0;
+  if (audioLoaded) {
+    const targetSec = (state.t + audioOffsetMs) / 1000;
+    const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : 1e9;
+    if (targetSec >= 0 && targetSec < dur && !audioEl.paused && !audioEl.ended) {
+      state.t = Math.max(0, audioEl.currentTime * 1000 - audioOffsetMs);
+    } else {
+      state.t += dt;
+      if (state.t + audioOffsetMs >= 0 && (state.t + audioOffsetMs) / 1000 < dur && audioEl.paused) {
+        syncAudioToChart(true);
+      }
+    }
+  } else {
+    state.t += dt;
+  }
+  if (state.t > maxT) {
+    state.t = 0;
+    syncAudioToChart(state.playing);
+  }
   scrubber.value = String(Math.round(state.t));
-  drawAll(); requestAnimationFrame(tick);
+  drawAll();
+  requestAnimationFrame(tick);
+}
+function renderIssuesSidebar(issues) {
+  document.getElementById('issue-heading').textContent = '審譜問題與建議 (' + issues.length + ' 筆)';
+  const wrap = document.getElementById('issues-list');
+  if (!issues.length) {
+    wrap.innerHTML = '<div class="mono">未發現明顯手序異常或正攻衝突。</div>';
+    return;
+  }
+  wrap.innerHTML = issues.map(iss => {
+    const lineTxt = (iss.ln && iss.ln.length) ? iss.ln.join(',') : '-';
+    const sugs = (iss.sugs || []).map(sg => {
+      const tag = sg.t === 'charter' ? '譜師改譜' : '玩家拆譜';
+      const sn = (sg.o && sg.s) ? ('<pre class="snippet">- ' + escHtml(sg.o) + '\\n+ ' + escHtml(sg.s) + '</pre>') : '';
+      return '<div class="sug"><b>[' + tag + ']</b> ' + escHtml(sg.m) + sn + '</div>';
+    }).join('');
+    return '<button type="button" class="issue-card sev-' + escHtml(iss.sev) + '" data-id="' + escHtml(iss.id) + '">' +
+      '<div><span class="badge badge-' + escHtml(iss.sev) + '">' + escHtml((iss.sev || '').toUpperCase()) + '</span>' +
+      '<b>' + escHtml(iss.cat) + '</b></div>' +
+      '<div class="meta">' + escHtml(iss.bb) + ' | 行: ' + escHtml(lineTxt) + '</div>' +
+      '<div class="msg">' + escHtml(iss.msg) + '</div>' + sugs + '</button>';
+  }).join('');
+  wrap.querySelectorAll('.issue-card').forEach(btn => {
+    btn.addEventListener('click', () => jumpToIssue(btn.dataset.id));
+  });
+}
+function loadChartData(payload) {
+  CHART_DATA = payload;
+  _edgeOffCache = {};
+  maxT = Math.max(CHART_DATA.end_ms || CHART_DATA.duration_ms || 1000, 1000);
+  baseBeatMs = 60000 / (CHART_DATA.base_bpm || 120);
+  audioOffsetMs = parseInt(CHART_DATA.audio_offset || 0, 10) || 0;
+  numOffset.value = String(audioOffsetMs);
+  state.t = 0; state.playing = false; state.selectedIssueId = null;
+  document.getElementById('btn-play').textContent = '▶ 播放';
+  if (audioLoaded && !audioEl.paused) audioEl.pause();
+  scrubber.max = String(maxT);
+  scrubber.value = '0';
+  if (CHART_DATA.default_strat) state.playerStrategy = CHART_DATA.default_strat;
+  const titleEl = document.getElementById('app-title');
+  if (titleEl) titleEl.textContent = 'ArcCreate 3D 手序審譜視覺化 — ' + (CHART_DATA.chart_id || 'untitled');
+  const st = CHART_DATA.stats || {};
+  [['stat-score', st.score], ['stat-twof', st.twof], ['stat-alt', st.alt],
+   ['stat-cross', st.cross], ['stat-comply', st.comply], ['stat-align', st.align]].forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (el && val != null) el.textContent = String(val);
+  });
+  const mWrap = document.getElementById('mode-toggle-wrap');
+  if (mWrap && CHART_DATA.has_charter && CHART_DATA.has_player) {
+    mWrap.innerHTML = '<div class="tabs">' +
+      '<button id="btn-charter" class="' + (state.mode === 'charter' ? 'active' : '') + '" onclick="switchMode(\\'charter\\')">譜師正攻 (Charter)</button>' +
+      '<button id="btn-player" class="' + (state.mode === 'player' ? 'active' : '') + '" onclick="switchMode(\\'player\\')">玩家實戰 (Player)</button>' +
+      '</div>';
+  }
+  rebuildConnPairs();
+  renderIssuesSidebar(CHART_DATA.issues || []);
+  updateStratBar();
+  drawAll();
+}
+async function analyzeUploadedAff(file) {
+  if (!file) return;
+  const device = document.getElementById('sel-device').value || 'tablet_index';
+  uploadStatus.textContent = '分析中：' + file.name + ' ...';
+  let affText = '';
+  try {
+    affText = await file.text();
+  } catch (err) {
+    uploadStatus.textContent = '讀取檔案失敗';
+    return;
+  }
+  const endpoints = location.protocol.startsWith('http')
+    ? ['/api/analyze']
+    : ['http://127.0.0.1:8765/api/analyze'];
+  let lastErr = null;
+  for (const url of endpoints) {
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ aff_text: affText, filename: file.name, device, enable_suggestions: true }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+      loadChartData(data);
+      uploadStatus.textContent = '已載入：' + file.name + ' (' + ((data.notes || []).length) + ' 音符)';
+      return;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!location.protocol.startsWith('http')) {
+    uploadStatus.textContent = '需先啟動本機服務：PYTHONPATH=src python3 -m aff_hand_analyzer serve';
+  } else {
+    uploadStatus.textContent = '分析失敗：' + (lastErr ? lastErr.message : '未知錯誤');
+  }
+}
+function loadAudioFile(file) {
+  if (!file) return;
+  if (audioUrl) { try { URL.revokeObjectURL(audioUrl); } catch (_) {} }
+  audioUrl = URL.createObjectURL(file);
+  audioEl.src = audioUrl;
+  audioEl.load();
+  audioLoaded = true;
+  audioNameEl.textContent = file.name;
+  audioNameEl.title = file.name;
+  uploadStatus.textContent = '已載入音訊：' + file.name;
+  syncAudioToChart(state.playing);
+}
+function handleDroppedFiles(fileList) {
+  for (const f of Array.from(fileList || [])) {
+    const nm = (f.name || '').toLowerCase();
+    if (nm.endsWith('.aff')) analyzeUploadedAff(f);
+    else if (nm.endsWith('.ogg') || nm.endsWith('.mp3') || nm.endsWith('.wav') || nm.endsWith('.m4a') || (f.type || '').startsWith('audio/')) loadAudioFile(f);
+  }
 }
 function applyPreset(name) {
   const p = CAM_PRESETS[name]; if (!p) return;
@@ -1102,28 +1506,83 @@ function applyPreset(name) {
   document.querySelectorAll('.cam-btn').forEach(b => b.classList.toggle('active', b.dataset.cam === name));
   drawAll();
 }
-document.getElementById('btn-play').addEventListener('click', e => {
-  state.playing = !state.playing; e.target.textContent = state.playing ? '⏸ 暫停' : '▶ 播放';
-  if (state.playing) { state.lastFrameTs = 0; requestAnimationFrame(tick); }
+function triggerFileDownload(filename, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 1000);
+}
+function downloadCurrentHtml() {
+  const safeJson = JSON.stringify(CHART_DATA).replace(/<\\//g, '<\\\\/');
+  const startMark = '/*__CHART_DATA_START__*/';
+  const endMark = '/*__CHART_DATA_END__*/';
+  let fullHtml = '<!DOCTYPE html>\\n' + document.documentElement.outerHTML;
+  const sIdx = fullHtml.indexOf(startMark);
+  const eIdx = fullHtml.indexOf(endMark);
+  if (sIdx !== -1 && eIdx !== -1 && eIdx > sIdx) {
+    fullHtml = fullHtml.slice(0, sIdx + startMark.length) + safeJson + fullHtml.slice(eIdx);
+  }
+  const fname = (CHART_DATA.chart_id || 'chart') + '_hand_preview.html';
+  triggerFileDownload(fname, fullHtml, 'text/html;charset=utf-8');
+  uploadStatus.textContent = '已匯出：' + fname;
+}
+function downloadCurrentJson() {
+  const fname = (CHART_DATA.chart_id || 'chart') + '_analysis.json';
+  triggerFileDownload(fname, JSON.stringify(CHART_DATA, null, 2), 'application/json;charset=utf-8');
+  uploadStatus.textContent = '已匯出：' + fname;
+}
+document.getElementById('btn-load-aff').addEventListener('click', () => document.getElementById('file-aff').click());
+document.getElementById('file-aff').addEventListener('change', e => { if (e.target.files && e.target.files[0]) analyzeUploadedAff(e.target.files[0]); e.target.value = ''; });
+document.getElementById('btn-download-html').addEventListener('click', downloadCurrentHtml);
+document.getElementById('btn-download-json').addEventListener('click', downloadCurrentJson);
+document.getElementById('btn-load-audio').addEventListener('click', () => document.getElementById('file-audio').click());
+document.getElementById('file-audio').addEventListener('change', e => { if (e.target.files && e.target.files[0]) loadAudioFile(e.target.files[0]); e.target.value = ''; });
+numOffset.addEventListener('change', () => { audioOffsetMs = parseInt(numOffset.value, 10) || 0; syncAudioToChart(state.playing); });
+document.getElementById('rng-vol').addEventListener('input', e => { const v = parseFloat(e.target.value); audioEl.volume = Number.isNaN(v) ? 0.7 : v; });
+const dropOverlay = document.getElementById('drop-overlay');
+let dragDepth = 0;
+window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; dropOverlay.classList.remove('hidden'); });
+window.addEventListener('dragover', e => { e.preventDefault(); });
+window.addEventListener('dragleave', () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) dropOverlay.classList.add('hidden'); });
+window.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; dropOverlay.classList.add('hidden'); handleDroppedFiles(e.dataTransfer && e.dataTransfer.files); });
+document.getElementById('btn-play').addEventListener('click', togglePlay);
+document.getElementById('btn-prev').addEventListener('click', () => stepTime(-Math.max(10, Math.round(baseBeatMs / 4))));
+document.getElementById('btn-next').addEventListener('click', () => stepTime(Math.max(10, Math.round(baseBeatMs / 4))));
+document.getElementById('sel-speed').addEventListener('change', e => {
+  state.speed = parseFloat(e.target.value) || 0.5;
+  if (audioLoaded) audioEl.playbackRate = state.speed;
 });
-document.getElementById('btn-prev').addEventListener('click', () => { state.t = Math.max(0, state.t - 83); scrubber.value = String(Math.round(state.t)); drawAll(); });
-document.getElementById('btn-next').addEventListener('click', () => { state.t = Math.min(maxT, state.t + 83); scrubber.value = String(Math.round(state.t)); drawAll(); });
-document.getElementById('sel-speed').addEventListener('change', e => { state.speed = parseFloat(e.target.value) || 0.5; });
 document.getElementById('sel-ns').addEventListener('change', e => { state.noteSpeed = parseFloat(e.target.value) || 1.5; drawAll(); });
-scrubber.addEventListener('input', e => { state.t = parseInt(e.target.value, 10) || 0; drawAll(); });
+scrubber.addEventListener('input', e => {
+  state.t = parseInt(e.target.value, 10) || 0;
+  syncAudioToChart(state.playing);
+  drawAll();
+});
 document.getElementById('canvas-heatmap').addEventListener('click', e => {
+  e.target.focus({ preventScroll: true });
   const r = e.target.getBoundingClientRect();
   state.t = Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width))) * maxT);
-  scrubber.value = String(state.t); drawAll();
+  scrubber.value = String(state.t);
+  syncAudioToChart(state.playing);
+  drawAll();
 });
 document.querySelectorAll('.cam-btn').forEach(b => b.addEventListener('click', () => applyPreset(b.dataset.cam)));
+document.querySelectorAll('.strat-btn').forEach(b => b.addEventListener('click', () => switchStrategy(b.dataset.strat)));
 document.getElementById('btn-cam-reset').addEventListener('click', () => applyPreset('orbit'));
 document.getElementById('sel-labels').addEventListener('change', e => { state.labelMode = e.target.value || 'off'; draw3D(); });
 document.getElementById('btn-rb').addEventListener('click', e => { state.showRedBlue = !state.showRedBlue; e.currentTarget.classList.toggle('active', state.showRedBlue); draw3D(); });
 document.getElementById('rng-hand-size').addEventListener('input', e => { state.handSize = parseFloat(e.target.value) || 1.0; draw3D(); });
 document.getElementById('rng-hand-alpha').addEventListener('input', e => { state.handOpacity = parseFloat(e.target.value); if (Number.isNaN(state.handOpacity)) state.handOpacity = 0.85; draw3D(); });
 const c3d = document.getElementById('canvas-3d');
-c3d.addEventListener('pointerdown', e => { state.dragging = true; state.dragX = e.clientX; state.dragY = e.clientY; c3d.style.cursor = 'grabbing'; c3d.setPointerCapture(e.pointerId); });
+c3d.addEventListener('pointerdown', e => {
+  c3d.focus({ preventScroll: true });
+  state.dragging = true; state.dragX = e.clientX; state.dragY = e.clientY; c3d.style.cursor = 'grabbing'; c3d.setPointerCapture(e.pointerId);
+});
 c3d.addEventListener('pointermove', e => {
   if (!state.dragging) return;
   const dx = e.clientX - state.dragX, dy = e.clientY - state.dragY;
@@ -1136,12 +1595,75 @@ c3d.addEventListener('pointermove', e => {
 const endDrag = () => { state.dragging = false; c3d.style.cursor = 'grab'; };
 c3d.addEventListener('pointerup', endDrag); c3d.addEventListener('pointercancel', endDrag);
 c3d.addEventListener('wheel', e => { e.preventDefault(); state.dist = Math.max(18, Math.min(52, state.dist + e.deltaY * 0.025)); draw3D(); }, { passive: false });
+window.addEventListener('keydown', e => {
+  const tg = e.target;
+  if (tg && (tg.isContentEditable || tg.tagName === 'TEXTAREA' || (tg.tagName === 'INPUT' && /^(text|search|number|email|url|password)$/i.test(tg.type || 'text')))) return;
+  if (e.code === 'Space' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation();
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur();
+    togglePlay();
+    return;
+  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    const ae = document.activeElement;
+    if (ae && (ae.id === 'rng-hand-size' || ae.id === 'rng-hand-alpha' || ae.id === 'rng-vol')) return;
+    e.preventDefault(); e.stopPropagation();
+    const step = e.shiftKey ? baseBeatMs : ((e.altKey || e.ctrlKey) ? 20 : (baseBeatMs / 4));
+    stepTime((e.key === 'ArrowRight' ? 1 : -1) * Math.max(10, Math.round(step)));
+  }
+});
+window.addEventListener('keyup', e => {
+  if ((e.code === 'Space' || e.key === ' ') && document.activeElement && document.activeElement.tagName === 'BUTTON') {
+    e.preventDefault();
+  }
+});
 window.addEventListener('resize', drawAll);
+updateStratBar();
 drawAll();
 </script>
 </body>
 </html>
 """
+
+
+def _render_template_from_payload(
+    payload: dict,
+    *,
+    default_mode: str = "charter",
+    has_both: bool = True,
+    issues_html: str = '<div class="mono">請載入或拖曳 .aff 譜面檔案以開始分析。</div>',
+    issue_count: int = 0,
+) -> str:
+    st = payload.get("stats") or {}
+    toggle_html = ""
+    if has_both:
+        toggle_html = (
+            '<div class="tabs">'
+            f'<button id="btn-charter" class="{"active" if default_mode == "charter" else ""}" onclick="switchMode(\'charter\')">譜師正攻 (Charter)</button>'
+            f'<button id="btn-player" class="{"active" if default_mode == "player" else ""}" onclick="switchMode(\'player\')">玩家實戰 (Player)</button>'
+            "</div>"
+        )
+    payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", r"<\/")
+    out = _HTML_3D_TEMPLATE
+    replacements = {
+        "__TITLE__": _esc(payload.get("chart_id", "preview")),
+        "__SCORE__": _esc(str(st.get("score", "-"))),
+        "__TWOF__": _esc(str(st.get("twof", "-"))),
+        "__ALT__": _esc(str(st.get("alt", "-"))),
+        "__CROSS__": _esc(str(st.get("cross", "-"))),
+        "__COMPLY__": _esc(str(st.get("comply", "-"))),
+        "__ALIGN__": _esc(str(st.get("align", "-"))),
+        "__TOGGLE__": toggle_html,
+        "__CLS_C__": "" if default_mode == "charter" else "hidden",
+        "__CLS_P__": "" if default_mode == "player" else "hidden",
+        "__ISSUE_COUNT__": str(issue_count),
+        "__ISSUES__": issues_html,
+        "__DEFAULT_MODE__": default_mode,
+        "__PAYLOAD__": payload_json,
+    }
+    for key, val in replacements.items():
+        out = out.replace(key, val)
+    return out
 
 
 def render_handing_html(
@@ -1152,13 +1674,6 @@ def render_handing_html(
 ) -> str:
     """Render a self-contained offline interactive 3D HTML5 highway handing viewer."""
     del ms_per_column  # Kept for signature compatibility with static SVG API
-    s = report.summary
-    two_finger_pct = (1.0 - s.multifinger_ratio) * 100.0
-    align_str = (
-        f"{s.charter_player_alignment_rate * 100.0:.1f}%"
-        if s.charter_player_alignment_rate is not None
-        else "N/A"
-    )
     has_both = bool(report.charter_paths and report.player_paths)
     default_mode = "charter" if report.charter_paths else "player"
 
@@ -1190,38 +1705,24 @@ def render_handing_html(
                 f'{"".join(sug_parts)}</button>'
             )
 
-    toggle_html = ""
-    if has_both:
-        toggle_html = (
-            '<div class="tabs">'
-            '<button id="btn-charter" class="active" onclick="switchMode(\'charter\')">譜師正攻 (Charter)</button>'
-            '<button id="btn-player" onclick="switchMode(\'player\')">玩家實戰 (Player)</button>'
-            "</div>"
-        )
-
-    payload_json = json.dumps(_build_3d_payload(chart, report), ensure_ascii=False, separators=(",", ":")).replace(
-        "</", r"<\/"
+    payload = _build_3d_payload(chart, report)
+    return _render_template_from_payload(
+        payload,
+        default_mode=default_mode,
+        has_both=has_both,
+        issues_html="".join(issues_html_parts),
+        issue_count=len(report.issues),
     )
-    out = _HTML_3D_TEMPLATE
-    replacements = {
-        "__TITLE__": _esc(report.chart_id),
-        "__SCORE__": f"{s.flow_quality_score:.1f}",
-        "__TWOF__": f"{two_finger_pct:.1f}%",
-        "__ALT__": f"{s.alternation_ratio * 100.0:.1f}%",
-        "__CROSS__": f"{s.crosshand_ratio * 100.0:.1f}%",
-        "__COMPLY__": f"{s.arc_color_compliance_rate * 100.0:.1f}%",
-        "__ALIGN__": _esc(align_str),
-        "__TOGGLE__": toggle_html,
-        "__CLS_C__": "" if default_mode == "charter" else "hidden",
-        "__CLS_P__": "" if default_mode == "player" else "hidden",
-        "__ISSUE_COUNT__": str(len(report.issues)),
-        "__ISSUES__": "".join(issues_html_parts),
-        "__DEFAULT_MODE__": default_mode,
-        "__PAYLOAD__": payload_json,
-    }
-    for key, val in replacements.items():
-        out = out.replace(key, val)
-    return out
+
+
+def render_preview_app_html(
+    chart: AffChart | None = None,
+    report: AnalysisReport | None = None,
+) -> str:
+    """Render the interactive web preview app (empty ready-to-drop state or preloaded chart)."""
+    if chart is not None and report is not None:
+        return render_handing_html(chart, report)
+    return _render_template_from_payload(_empty_3d_payload())
 
 
 

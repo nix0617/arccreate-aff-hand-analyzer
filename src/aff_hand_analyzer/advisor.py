@@ -195,12 +195,14 @@ def _extract_local_subchart(
 
 
 _FINGER_ROLE_ZH: dict[FingerId, str] = {
+    FingerId.L0: "L0 左大拇指",
+    FingerId.R0: "R0 右大拇指",
     FingerId.L1: "L1 左食指",
     FingerId.R1: "R1 右食指",
-    FingerId.L2: "L2 左大拇指",
-    FingerId.R2: "R2 右大拇指",
-    FingerId.L3: "L3 左中指",
-    FingerId.R3: "R3 右中指",
+    FingerId.L2: "L2 左中指",
+    FingerId.R2: "R2 右中指",
+    FingerId.L3: "L3 左無名指",
+    FingerId.R3: "R3 右無名指",
 }
 
 
@@ -258,7 +260,9 @@ def detect_audit_issues(
         # A. ARC_COLOR_CONFLICT
         if na.note_kind == "arc_chain" and na.arc_color in (0, 1):
             expected_hand = HandSide.L if na.arc_color == 0 else HandSide.R
-            if na.hand != expected_hand:
+            if na.hand != expected_hand and not (
+                na.note_id in data.same_side_stacked_arc_pairs and cb.arc_color <= 0.0
+            ):
                 # Check if overlapping another arc of the same color
                 same_color_overlap = any(
                     ch.chain_id != na.note_id
@@ -291,7 +295,13 @@ def detect_audit_issues(
         # B. Multi-finger exception classification (UNINTENDED vs INTENTIONAL)
         if na.handover_finger is not None:
             ho_t = na.handover_timing or na.timing
-            if na.handover_finger in (FingerId.L1, FingerId.R1):
+            if na.finger in (FingerId.L0, FingerId.R0) and na.handover_finger in (FingerId.L1, FingerId.R1):
+                ho_msg = (
+                    f"Hold 中途換指接替：{_FINGER_ROLE_ZH[na.finger]} 起手按住內側 Hold，"
+                    f"中途於 {ho_t}ms 改由 {_FINGER_ROLE_ZH[na.handover_finger]} 接替按住，"
+                    "讓中指／無名指（L2/R2）騰出空間承接外側地面 Hold。"
+                )
+            elif na.handover_finger in (FingerId.L1, FingerId.R1):
                 ho_msg = (
                     f"Hold 中途換手接替：{_FINGER_ROLE_ZH[na.finger]} 起手按住地面 Hold，"
                     f"中途於 {ho_t}ms 改由 {_FINGER_ROLE_ZH[na.handover_finger]} 接替按住，"
@@ -352,12 +362,13 @@ def detect_audit_issues(
                 if na.finger in (FingerId.L1, FingerId.R1):
                     msg = (
                         f"Hold 中途換指多指配置（{na.concurrent_fingers} 指並行）："
-                        f"大拇指（L2/R2）中途接替按住地面 Hold，釋放 {_FINGER_ROLE_ZH[na.finger]} 上移擊打天鍵{span_note}。"
+                        f"大拇指（L0/R0）中途接替按住地面 Hold，釋放 {_FINGER_ROLE_ZH[na.finger]} 上移擊打天鍵{span_note}。"
                     )
                 else:
                     msg = (
                         f"多指天地分工（{na.concurrent_fingers} 指並行）："
-                        f"食指（L1/R1）優先負責天鍵／高軌蛇，啟用 {_FINGER_ROLE_ZH[na.finger]} 負責地鍵／Hold／低位音符{span_note}。"
+                        f"食指優先負責天鍵／高軌蛇，大拇指（L0/R0）負責地鍵／Hold／低位，"
+                        f"中指／無名指（L2/R2/L3/R3）輔助外側高音或爆發拆分；此鍵使用 {_FINGER_ROLE_ZH[na.finger]}{span_note}。"
                     )
                 raw_flags.append(
                     (

@@ -9,12 +9,14 @@ from pydantic import BaseModel, Field
 
 
 class FingerId(str, Enum):
-    L1 = "L1"
-    R1 = "R1"
-    L2 = "L2"
-    R2 = "R2"
-    L3 = "L3"
-    R3 = "R3"
+    L0 = "L0"  # Left thumb
+    R0 = "R0"  # Right thumb
+    L1 = "L1"  # Left index (primary)
+    R1 = "R1"  # Right index (primary)
+    L2 = "L2"  # Left middle
+    R2 = "R2"  # Right middle
+    L3 = "L3"  # Left ring
+    R3 = "R3"  # Right ring
 
     @property
     def hand(self) -> HandSide:
@@ -23,6 +25,10 @@ class FingerId(str, Enum):
     @property
     def is_primary(self) -> bool:
         return self in (FingerId.L1, FingerId.R1)
+
+    @property
+    def role_index(self) -> int:
+        return int(self.value[1])
 
 
 class HandSide(str, Enum):
@@ -33,6 +39,13 @@ class HandSide(str, Enum):
 class SolverMode(str, Enum):
     CHARTER = "charter"
     PLAYER = "player"
+
+
+class PlayerStrategy(str, Enum):
+    BALANCED = "balanced"
+    MIN_MOVEMENT = "min_movement"
+    MIN_JACK = "min_jack"
+    MIN_CROSSHAND = "min_crosshand"
 
 
 class DeviceProfile(str, Enum):
@@ -346,6 +359,7 @@ class SolvedPath(BaseModel):
     rank: int
     total_cost: float
     ergonomic_cost: float = 0.0
+    player_strategy: PlayerStrategy | None = None
     assignments: dict[str, NoteAssignment] = Field(default_factory=dict)
     ordered_assignments: list[NoteAssignment] = Field(default_factory=list)
     slice_costs: list[tuple[int, float]] = Field(default_factory=list)
@@ -478,6 +492,7 @@ class AnalysisReport(BaseModel):
     device_profile: DeviceProfile
     charter_paths: list[SolvedPath] = Field(default_factory=list)
     player_paths: list[SolvedPath] = Field(default_factory=list)
+    player_strategy_paths: dict[str, list[SolvedPath]] = Field(default_factory=dict)
     issues: list[AuditIssue] = Field(default_factory=list)
     summary: MLChartSummary
     parse_warnings: list[ParseWarning] = Field(default_factory=list)
@@ -513,7 +528,16 @@ class MLDatasetManifest(BaseModel):
     feature_names: list[str]
     hand_vocab: dict[str, int] = Field(default_factory=lambda: {"L": 0, "R": 1})
     finger_vocab: dict[str, int] = Field(
-        default_factory=lambda: {"L1": 0, "R1": 1, "L2": 2, "R2": 3, "L3": 4, "R3": 5}
+        default_factory=lambda: {
+            "L0": 0,
+            "R0": 1,
+            "L1": 2,
+            "R1": 3,
+            "L2": 4,
+            "R2": 5,
+            "L3": 6,
+            "R3": 7,
+        }
     )
     pad_label_ignore_index: int = -100
     window_size: int

@@ -9,6 +9,8 @@ from aff_hand_analyzer.geometry import (
     build_arc_chains,
     chain_position_at,
     chain_segment_travel,
+    compute_combo_events,
+    is_oscillating_arc_chain,
     lane_to_arc_x,
     lane_to_nx,
     tap_hold_to_nxy,
@@ -163,6 +165,80 @@ arc(108584,108900,1.25,1.00,s,1.00,1.00,1,none,false);
         dist, peak_vel = chain_segment_travel(dashed_chain, 106792, 106834, chart.timing_groups)
         self.assertGreater(dist, 0.4)
         self.assertGreater(peak_vel, 8.0)
+
+    def test_oscillating_fan_arc_envelope_velocity(self) -> None:
+        aff = """AudioOffset:0
+-
+timing(0,150.00,4.00);
+arc(1000,1046,0.05,1.03,s,1.00,0.97,1,none,false);
+arc(1046,1092,1.03,0.15,s,0.97,0.99,1,none,false);
+arc(1092,1138,0.15,1.05,s,0.99,0.93,1,none,false);
+arc(1138,1184,1.05,0.24,s,0.93,0.98,1,none,false);
+arc(1184,1230,0.24,1.08,s,0.98,0.90,1,none,false);
+arc(1230,1276,1.08,0.34,s,0.90,0.97,1,none,false);
+"""
+        chart = parse_aff(aff)
+        chains = build_arc_chains(chart)
+        self.assertEqual(len(chains), 1)
+        ch = chains[0]
+        self.assertTrue(is_oscillating_arc_chain(ch, chart.timing_groups))
+        _, peak_vel = chain_segment_travel(ch, 1000, 1276, chart.timing_groups)
+        self.assertLess(peak_vel, 10.0)
+
+    def test_compute_combo_events_matches_arccreate_rules(self) -> None:
+        aff = """AudioOffset:0
+TimingPointDensityFactor:1.0
+-
+timing(0,120.00,4.00);
+timing(2000,260.00,4.00);
+(0,1);
+hold(0,1000,2);
+arc(0,1000,0.00,0.50,s,1.00,1.00,0,none,false);
+arc(1000,1500,0.50,0.75,s,1.00,1.00,0,none,false);
+arc(1500,1501,0.50,0.50,s,1.00,1.00,0,none,true)[arctap(1500)];
+hold(2000,3000,3);
+"""
+        # 1 tap (t=0)
+        # hold 0..1000 @120 BPM (<255): step=250ms, cnt=4 -> total=3 ticks (250, 500, 750)
+        # arc seg0 0..1000 @120 BPM (first of group -> mod=1): step=250ms, raw=4 -> 3 ticks (250, 500, 750)
+        # arc seg1 1000..1500 @120 BPM (cont -> mod=0): step=250ms, raw=2 -> 2 ticks (1000, 1250)
+        # 1 arctap (t=1500)
+        # hold 2000..3000 @260 BPM (>=255): step=60000/260≈230.77ms, cnt=4 -> total=3 ticks
+        chart = parse_aff(aff)
+        events = compute_combo_events(chart)
+        self.assertEqual(len(events), 1 + 3 + 3 + 2 + 1 + 3)
+        self.assertEqual(events, sorted(events))
+
+    def test_dashed_zero_ms_slam_stitches_both_directions(self) -> None:
+        aff = """AudioOffset:0
+-
+timing(0,150.00,4.00);
+arc(1000,1200,0.00,0.00,s,1.00,1.00,0,none,false);
+arc(1200,1200,0.00,0.08,s,1.00,0.99,0,none,false);
+arc(1200,1200,0.17,0.25,s,1.00,0.99,0,none,false);
+arc(1200,1200,0.33,0.42,s,1.00,0.99,0,none,false);
+arc(1200,1200,0.50,0.58,s,1.00,0.99,0,none,false);
+arc(1200,1200,0.67,0.75,s,1.00,0.99,0,none,false);
+arc(1200,1200,0.83,0.92,s,1.00,0.99,0,none,false);
+arc(1200,1600,1.00,1.00,s,1.00,1.00,0,none,false);
+arc(2000,2200,1.00,1.00,s,1.00,1.00,1,none,false);
+arc(2200,2200,0.17,0.08,s,1.00,0.99,1,none,false);
+arc(2200,2200,0.33,0.25,s,1.00,0.99,1,none,false);
+arc(2200,2200,0.50,0.42,s,1.00,0.99,1,none,false);
+arc(2200,2200,0.67,0.58,s,1.00,0.99,1,none,false);
+arc(2200,2200,0.83,0.75,s,1.00,0.99,1,none,false);
+arc(2200,2200,1.00,0.92,s,1.00,0.99,1,none,false);
+arc(2200,2600,0.00,0.00,s,1.00,1.00,1,none,false);
+"""
+        chart = parse_aff(aff)
+        chains_stitched = build_arc_chains(chart, stitch_dashed_slams=True)
+        self.assertEqual(len(chains_stitched), 2)
+        self.assertEqual((chains_stitched[0].start_timing, chains_stitched[0].end_timing), (1000, 1600))
+        self.assertEqual((chains_stitched[1].start_timing, chains_stitched[1].end_timing), (2000, 2600))
+        chains_raw = build_arc_chains(chart, stitch_dashed_slams=False)
+        self.assertGreater(len(chains_raw), 2)
+        # Combo events must still match raw un-stitched arc segments
+        self.assertEqual(len(compute_combo_events(chart)), len(compute_combo_events(parse_aff(aff))))
 
 
 if __name__ == "__main__":

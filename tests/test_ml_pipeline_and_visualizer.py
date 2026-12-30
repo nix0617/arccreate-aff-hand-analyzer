@@ -134,9 +134,29 @@ class TestMLPipelineAndVisualizer(unittest.TestCase):
         self.assertIn('id="view-player"', page)
         self.assertIn('"end_ms"', page)
         self.assertIn('"cpts"', page)
+        self.assertIn('"combo_times"', page)
+        self.assertIn("readout-combo", page)
         self.assertIn("rng-hand-size", page)
         self.assertIn("rng-hand-alpha", page)
         self.assertIn("btn-rb", page)
+        for fid_tok in ("'L0'", "'R0'", "'L1'", "'R1'", "'L2'", "'R2'", "'L3'", "'R3'"):
+            self.assertIn(fid_tok, page)
+        self.assertIn('data-strat="min_movement"', page)
+        self.assertIn('data-strat="min_jack"', page)
+        self.assertIn('data-strat="min_crosshand"', page)
+        self.assertIn("btn-load-aff", page)
+        self.assertIn("btn-download-html", page)
+        self.assertIn("btn-download-json", page)
+        self.assertIn("/*__CHART_DATA_START__*/", page)
+        self.assertIn("btn-load-audio", page)
+        self.assertIn("audio-el", page)
+        self.assertIn("/api/analyze", page)
+        self.assertIn("addEventListener('keydown'", page)
+        self.assertIn("ArrowLeft", page)
+        self.assertIn("ArrowRight", page)
+        self.assertIn("Space", page)
+        self.assertIn("L0/R0 拇指", svg)
+        self.assertIn("L3/R3 無名", svg)
 
         with tempfile.TemporaryDirectory() as td:
             out_svg = Path(td) / "preview.svg"
@@ -148,6 +168,49 @@ class TestMLPipelineAndVisualizer(unittest.TestCase):
             r2 = self.runner.invoke(main, ["visualize", str(FIXTURE), "-o", str(out_html), "--mode", "both"])
             self.assertEqual(r2.exit_code, 0, r2.output)
             self.assertIn("<!DOCTYPE html>", out_html.read_text(encoding="utf-8"))
+
+    def test_preview_server_endpoints(self) -> None:
+        import json
+        import threading
+        import urllib.request
+
+        from aff_hand_analyzer.server import create_preview_server
+
+        server = create_preview_server(host="127.0.0.1", port=0)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                html = resp.read().decode("utf-8")
+                self.assertIn("<!DOCTYPE html>", html)
+                self.assertIn("btn-load-aff", html)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                health = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(health["ok"])
+                self.assertIn("min_crosshand", health["strategies"])
+
+            sample_aff = "AudioOffset:120\n-\ntiming(0,180.00,4.00);\n(500,1);\n(667,4);\n"
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/analyze",
+                data=json.dumps({"aff_text": sample_aff, "filename": "demo.aff", "device": "tablet_index"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                self.assertEqual(resp.status, 200)
+                payload = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(payload["chart_id"], "demo")
+                self.assertEqual(payload["audio_offset"], 120)
+                self.assertEqual(len(payload["notes"]), 2)
+                self.assertIn("min_crosshand", payload["p_strats"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
 
 if __name__ == "__main__":

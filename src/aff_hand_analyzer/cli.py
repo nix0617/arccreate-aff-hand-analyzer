@@ -26,6 +26,7 @@ from aff_hand_analyzer.models import (
     MLDatasetManifest,
     MLNoteRecord,
     MLSequenceWindow,
+    PlayerStrategy,
 )
 from aff_hand_analyzer.solver import extract_playable_data
 
@@ -128,6 +129,13 @@ def main() -> None:
     help="Device ergonomics profile.",
 )
 @click.option(
+    "--player-strategy",
+    type=click.Choice([s.value for s in PlayerStrategy], case_sensitive=False),
+    default=PlayerStrategy.BALANCED.value,
+    show_default=True,
+    help="Player strategy profile: balanced (整體最好), min_movement (最少位移), min_jack (最少爆發), min_crosshand (最少反手).",
+)
+@click.option(
     "--format",
     "fmt",
     type=click.Choice(["text", "json"], case_sensitive=False),
@@ -149,6 +157,7 @@ def analyze_cmd(
     aff_path: Path,
     mode: str,
     device: str,
+    player_strategy: str,
     fmt: str,
     out_path: Path | None,
     show_notes: bool,
@@ -159,6 +168,7 @@ def analyze_cmd(
         aff_path,
         mode=mode.lower(),
         device=DeviceProfile(device.lower()),
+        player_strategy=PlayerStrategy(player_strategy.lower()),
         enable_suggestions=not no_suggestions,
     )
     if fmt.lower() == "json":
@@ -333,6 +343,13 @@ def ml_dataset_cmd(
     show_default=True,
 )
 @click.option(
+    "--player-strategy",
+    type=click.Choice([s.value for s in PlayerStrategy], case_sensitive=False),
+    default=PlayerStrategy.BALANCED.value,
+    show_default=True,
+    help="Default player strategy profile for preview.",
+)
+@click.option(
     "--ms-per-column",
     type=int,
     default=4000,
@@ -344,6 +361,7 @@ def visualize_cmd(
     output_path: Path,
     mode: str,
     device: str,
+    player_strategy: str,
     ms_per_column: int,
 ) -> None:
     """Export a 2D SVG or self-contained offline HTML track handing preview."""
@@ -353,6 +371,7 @@ def visualize_cmd(
         chart_id=aff_path.stem,
         mode=mode.lower(),
         device=DeviceProfile(device.lower()),
+        player_strategy=PlayerStrategy(player_strategy.lower()),
     )
     svg_mode = "player" if mode.lower() == "player" else "charter"
     write_visualization(chart, report, output_path, mode=svg_mode, ms_per_column=ms_per_column)
@@ -384,3 +403,21 @@ def schema_cmd(target: str) -> None:
     else:
         sch = MLChartSummary.model_json_schema()
     click.echo(json.dumps(sch, ensure_ascii=False, indent=2))
+
+
+@main.command("serve")
+@click.option("--host", type=str, default="127.0.0.1", show_default=True, help="Bind host address.")
+@click.option("--port", type=int, default=8765, show_default=True, help="Bind TCP port.")
+@click.option(
+    "--aff",
+    "initial_aff",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    default=None,
+    help="Optional initial .aff chart to preload on startup.",
+)
+@click.option("--no-browser", is_flag=True, help="Do not automatically open the browser.")
+def serve_cmd(host: str, port: int, initial_aff: Path | None, no_browser: bool) -> None:
+    """Start the local interactive 3D preview web server supporting .aff upload and .ogg audio sync."""
+    from aff_hand_analyzer.server import run_preview_server
+
+    run_preview_server(host=host, port=port, initial_aff=initial_aff, open_browser=not no_browser)

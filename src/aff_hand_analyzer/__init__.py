@@ -29,15 +29,18 @@ from aff_hand_analyzer.models import (
     MLNoteRecord,
     MLSequenceWindow,
     NoteAssignment,
+    PlayerStrategy,
     SolvedPath,
     SolverMode,
     Suggestion,
 )
 from aff_hand_analyzer.parser import parse_aff
+from aff_hand_analyzer.server import create_preview_server
 from aff_hand_analyzer.solver import extract_playable_data, solve_handing
 from aff_hand_analyzer.visualizer import (
     render_handing_html,
     render_handing_svg,
+    render_preview_app_html,
     write_visualization,
 )
 
@@ -48,6 +51,8 @@ def analyze_aff(
     chart_id: str | None = None,
     mode: SolverMode | str = "both",
     device: DeviceProfile | str = DeviceProfile.TABLET_INDEX,
+    player_strategy: PlayerStrategy | str = PlayerStrategy.BALANCED,
+    compute_all_player_strategies: bool = True,
     top_k: int = 3,
     beam_width: int = 24,
     enable_suggestions: bool = True,
@@ -67,12 +72,14 @@ def analyze_aff(
 
     dev = DeviceProfile(device) if isinstance(device, str) else device
     mode_str = mode.value if isinstance(mode, SolverMode) else mode.lower()
+    p_strat = PlayerStrategy(player_strategy) if isinstance(player_strategy, str) else player_strategy
 
     beat_grid = BeatGrid(chart)
     data = extract_playable_data(chart)
 
     charter_paths = []
     player_paths = []
+    player_strategy_paths: dict[str, list[SolvedPath]] = {}
     if mode_str in ("charter", "both"):
         charter_paths = solve_handing(
             chart,
@@ -83,14 +90,35 @@ def analyze_aff(
             data=data,
         )
     if mode_str in ("player", "both"):
-        player_paths = solve_handing(
-            chart,
-            mode=SolverMode.PLAYER,
-            device=dev,
-            top_k=top_k,
-            beam_width=beam_width,
-            data=data,
-        )
+        if compute_all_player_strategies and dev == DeviceProfile.TABLET_INDEX:
+            for st in (
+                PlayerStrategy.BALANCED,
+                PlayerStrategy.MIN_MOVEMENT,
+                PlayerStrategy.MIN_JACK,
+                PlayerStrategy.MIN_CROSSHAND,
+            ):
+                st_top_k = top_k if st == p_strat else 1
+                player_strategy_paths[st.value] = solve_handing(
+                    chart,
+                    mode=SolverMode.PLAYER,
+                    device=dev,
+                    player_strategy=st,
+                    top_k=st_top_k,
+                    beam_width=beam_width,
+                    data=data,
+                )
+            player_paths = player_strategy_paths.get(p_strat.value, [])
+        else:
+            player_paths = solve_handing(
+                chart,
+                mode=SolverMode.PLAYER,
+                device=dev,
+                player_strategy=p_strat,
+                top_k=top_k,
+                beam_width=beam_width,
+                data=data,
+            )
+            player_strategy_paths[p_strat.value] = player_paths
 
     # Ensure charter_paths has at least primary result when computing summary/audit in player-only mode
     audit_primary_paths = charter_paths if charter_paths else player_paths
@@ -119,6 +147,7 @@ def analyze_aff(
         device_profile=dev,
         charter_paths=charter_paths,
         player_paths=player_paths,
+        player_strategy_paths=player_strategy_paths,
         issues=issues,
         summary=summary,
         parse_warnings=chart.warnings,
@@ -156,17 +185,20 @@ __all__ = [
     "MLNoteRecord",
     "MLSequenceWindow",
     "NoteAssignment",
+    "PlayerStrategy",
     "SolvedPath",
     "SolverMode",
     "Suggestion",
     "analyze_aff",
     "build_ml_dataset",
+    "create_preview_server",
     "export_ml_records",
     "export_windows_npz",
     "extract_ml_records",
     "parse_aff",
     "render_handing_html",
     "render_handing_svg",
+    "render_preview_app_html",
     "slice_records_to_windows",
     "write_jsonl",
     "write_visualization",

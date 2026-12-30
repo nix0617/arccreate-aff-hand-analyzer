@@ -48,7 +48,16 @@ FEATURE_NAMES: tuple[str, ...] = (
 )
 
 HAND_VOCAB: dict[str, int] = {"L": 0, "R": 1}
-FINGER_VOCAB: dict[str, int] = {"L1": 0, "R1": 1, "L2": 2, "R2": 3, "L3": 4, "R3": 5}
+FINGER_VOCAB: dict[str, int] = {
+    "L0": 0,
+    "R0": 1,
+    "L1": 2,
+    "R1": 3,
+    "L2": 4,
+    "R2": 5,
+    "L3": 6,
+    "R3": 7,
+}
 PAD_IGNORE_INDEX = -100
 
 

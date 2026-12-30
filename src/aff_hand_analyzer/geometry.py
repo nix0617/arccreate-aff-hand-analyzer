@@ -266,6 +266,85 @@ class BeatGrid:
 # ---------------------------------------------------------------------------
 
 
+def _stitch_dashed_slam_chains(
+    chains: list[ArcChain],
+    time_tol_ms: int,
+) -> set[str]:
+    """Merge collinear pure-0ms dashed slam chains of the same color and timinggroup."""
+    dashed_slam_ids: set[str] = set()
+    by_group: dict[tuple[int, int], list[ArcChain]] = {}
+    for c in chains:
+        if c.start_timing == c.end_timing:
+            by_group.setdefault((c.color, c.timing_group), []).append(c)
+
+    to_remove: set[int] = set()
+    for grp_chains in by_group.values():
+        if len(grp_chains) < 2:
+            continue
+        grp_chains.sort(key=lambda c: (c.start_timing, c.chain_id))
+        clusters: list[list[ArcChain]] = []
+        for c in grp_chains:
+            if clusters and c.start_timing - clusters[-1][-1].start_timing <= time_tol_ms:
+                clusters[-1].append(c)
+            else:
+                clusters.append([c])
+        for cluster in clusters:
+            if len(cluster) < 2:
+                continue
+            sum_dx = 0.0
+            sum_dy = 0.0
+            for c in cluster:
+                for seg in c.segments:
+                    dx = seg.x_end - seg.x_start
+                    dy = seg.y_end - seg.y_start
+                    if abs(dx) > 1e-6 or abs(dy) > 1e-6:
+                        sum_dx += dx
+                        sum_dy += dy
+            norm = math.hypot(sum_dx, sum_dy)
+            if norm < 1e-4:
+                continue
+            ux, uy = sum_dx / norm, sum_dy / norm
+            px, py = -uy, ux
+
+            cluster.sort(key=lambda c: c.segments[0].x_start * ux + c.segments[0].y_start * uy)
+            cur = cluster[0]
+            cur_merged = False
+            for nxt in cluster[1:]:
+                cur_e = cur.segments[-1]
+                nxt_s = nxt.segments[0]
+                ndx = nxt_s.x_end - nxt_s.x_start
+                ndy = nxt_s.y_end - nxt_s.y_start
+                if ndx * ux + ndy * uy < 0.0:
+                    cur = nxt
+                    cur_merged = False
+                    continue
+                gx = nxt_s.x_start - cur_e.x_end
+                gy = nxt_s.y_start - cur_e.y_end
+                gap_d = math.hypot(gx, gy)
+                perp_d = abs((nxt_s.x_start - cur_e.x_end) * px + (nxt_s.y_start - cur_e.y_end) * py)
+                if gap_d <= 0.25 and perp_d <= 0.15:
+                    cur.segments.extend(nxt.segments)
+                    cur.segment_ids.extend(nxt.segment_ids)
+                    cur.lines.extend(nxt.lines)
+                    cur.end_timing = max(cur.end_timing, nxt.end_timing)
+                    for seg in nxt.segments:
+                        seg.chain_id = cur.chain_id
+                    to_remove.add(id(nxt))
+                    dashed_slam_ids.add(cur.chain_id)
+                    cur_merged = True
+                else:
+                    if cur_merged:
+                        dashed_slam_ids.add(cur.chain_id)
+                    cur = nxt
+                    cur_merged = False
+            if cur_merged:
+                dashed_slam_ids.add(cur.chain_id)
+
+    if to_remove:
+        chains[:] = [c for c in chains if id(c) not in to_remove]
+    return dashed_slam_ids
+
+
 def build_arc_chains(
     chart: AffChart,
     *,
@@ -273,6 +352,7 @@ def build_arc_chains(
     coord_tol: float = 0.025,
     broken_gap_ms: int = 75,
     broken_coord_tol: float = 0.35,
+    stitch_dashed_slams: bool = True,
 ) -> list[ArcChain]:
     """Link consecutive solid Arc segments of the same color into continuous ArcChains."""
     solid_arcs: list[ArcNote] = []
@@ -337,7 +417,12 @@ def build_arc_chains(
                 )
             )
 
+    dashed_slam_ids = (
+        _stitch_dashed_slam_chains(chains, time_tol_ms) if stitch_dashed_slams else set()
+    )
+
     # Post-pass stitching to absorb 1ms integer rounding around 0ms slams (e.g. 35417 -> 35416)
+    # and relax endpoint tolerance around stitched dashed 0ms slams.
     merged = True
     while merged:
         merged = False
@@ -351,16 +436,23 @@ def build_arc_chains(
                 b = chains[j]
                 if b.start_timing > a.end_timing + time_tol_ms:
                     break
+                eff_tol = (
+                    0.15
+                    if (a.chain_id in dashed_slam_ids or b.chain_id in dashed_slam_ids)
+                    else coord_tol
+                )
                 if (
                     a.color == b.color
                     and abs(b.start_timing - a.end_timing) <= time_tol_ms
-                    and abs(b.segments[0].x_start - tail_a.x_end) <= coord_tol
-                    and abs(b.segments[0].y_start - tail_a.y_end) <= coord_tol
+                    and abs(b.segments[0].x_start - tail_a.x_end) <= eff_tol
+                    and abs(b.segments[0].y_start - tail_a.y_end) <= eff_tol
                 ):
                     a.segments.extend(b.segments)
                     a.segment_ids.extend(b.segment_ids)
                     a.lines.extend(b.lines)
                     a.end_timing = max(a.end_timing, b.end_timing)
+                    if b.chain_id in dashed_slam_ids:
+                        dashed_slam_ids.add(a.chain_id)
                     for seg in b.segments:
                         seg.chain_id = a.chain_id
                     chains.pop(j)
@@ -468,6 +560,76 @@ def chain_position_at(
     return arc_xy_to_nxy(ax, ay, grp)
 
 
+def _detect_oscillating_runs(
+    chain: ArcChain,
+    timing_groups: dict[int, TimingGroupProperties],
+) -> list[tuple[int, int]]:
+    """Detect inclusive segment ranges [a, b] of rapid reciprocating (fan/sawtooth) arcs."""
+    segs = chain.segments
+    n = len(segs)
+    if n < 4:
+        return []
+    seg_info: list[tuple[int, float, float, float, float] | None] = []
+    for seg in segs:
+        dur = seg.end_timing - seg.timing
+        if 0 < dur <= 120:
+            grp = timing_groups.get(seg.timing_group)
+            p0 = arc_xy_to_nxy(seg.x_start, seg.y_start, grp)
+            p1 = arc_xy_to_nxy(seg.x_end, seg.y_end, grp)
+            vx, vy = p1[0] - p0[0], p1[1] - p0[1]
+            length = math.hypot(vx, vy)
+            if length >= 0.35:
+                seg_info.append((dur, vx, vy, length, float(seg.timing)))
+                continue
+        seg_info.append(None)
+
+    runs: list[tuple[int, int]] = []
+    i = 0
+    while i < n:
+        if seg_info[i] is None:
+            i += 1
+            continue
+        j = i
+        while j + 1 < n and seg_info[j + 1] is not None:
+            gap = segs[j + 1].timing - segs[j].end_timing
+            if gap > 5:
+                break
+            dur_k, vx_k, vy_k, len_k, _ = seg_info[j]  # type: ignore[misc]
+            dur_n, vx_n, vy_n, len_n, _ = seg_info[j + 1]  # type: ignore[misc]
+            if dur_k + dur_n > 250:
+                break
+            cos_sim = (vx_k * vx_n + vy_k * vy_n) / (len_k * len_n)
+            if cos_sim >= -0.30:
+                break
+            j += 1
+        if j - i + 1 >= 4:
+            runs.append((i, j))
+        i = j + 1
+    return runs
+
+
+def is_oscillating_arc_chain(
+    chain: ArcChain,
+    timing_groups: dict[int, TimingGroupProperties],
+) -> bool:
+    """Return True if chain contains a rapid reciprocating/fan arc segment run."""
+    return bool(_detect_oscillating_runs(chain, timing_groups))
+
+
+def _polyline_travel(verts: list[tuple[float, float, float]]) -> tuple[float, float]:
+    dist = 0.0
+    peak_vel = 0.0
+    for k in range(len(verts) - 1):
+        t0, x0, y0 = verts[k]
+        t1, x1, y1 = verts[k + 1]
+        d = math.hypot(x1 - x0, y1 - y0)
+        dist += d
+        v = d / (max(t1 - t0, 5.0) / 1000.0)
+        if v > peak_vel:
+            peak_vel = v
+    return (dist, peak_vel)
+
+
 def chain_segment_travel(
     chain: ArcChain,
     t0_ms: float,
@@ -480,8 +642,55 @@ def chain_segment_travel(
 
     total_dist = 0.0
     peak_vel = 0.0
+    segs = chain.segments
+    osc_runs = _detect_oscillating_runs(chain, timing_groups)
+    osc_seg_indices: set[int] = set()
+    for a, b in osc_runs:
+        for idx in range(a, b + 1):
+            osc_seg_indices.add(idx)
 
-    for seg in chain.segments:
+    # Evaluate reciprocating runs using their full-run minimum-velocity turning-point envelope,
+    # then integrate only the clipped [t0_ms, t1_ms] sub-interval so slice-by-slice queries never
+    # fall back to raw zig-zag segment velocity.
+    for a, b in osc_runs:
+        if segs[b].end_timing < t0_ms or segs[a].timing > t1_ms:
+            continue
+        full_verts: list[tuple[float, float, float]] = []
+        for idx in range(a, b + 1):
+            seg = segs[idx]
+            grp = timing_groups.get(seg.timing_group)
+            if idx == a:
+                p0 = arc_xy_to_nxy(seg.x_start, seg.y_start, grp)
+                full_verts.append((float(seg.timing), p0[0], p0[1]))
+            p1 = arc_xy_to_nxy(seg.x_end, seg.y_end, grp)
+            full_verts.append((float(seg.end_timing), p1[0], p1[1]))
+        if len(full_verts) >= 4:
+            even_verts = full_verts[0::2]
+            odd_verts = full_verts[1::2]
+            even_d, even_v = _polyline_travel(even_verts)
+            odd_d, odd_v = _polyline_travel(odd_verts)
+            if (even_v, even_d) <= (odd_v, odd_d):
+                env_verts = even_verts
+            else:
+                env_verts = odd_verts
+        else:
+            env_verts = full_verts
+        for k in range(len(env_verts) - 1):
+            et0, ex0, ey0 = env_verts[k]
+            et1, ex1, ey1 = env_verts[k + 1]
+            if et1 > t0_ms and et0 < t1_ms:
+                a_t = max(et0, float(t0_ms))
+                b_t = min(et1, float(t1_ms))
+                if b_t > a_t:
+                    seg_d = math.hypot(ex1 - ex0, ey1 - ey0)
+                    total_dist += seg_d * ((b_t - a_t) / max(et1 - et0, 1e-6))
+                    v = seg_d / (max(et1 - et0, 5.0) / 1000.0)
+                    if v > peak_vel:
+                        peak_vel = v
+
+    for idx, seg in enumerate(segs):
+        if idx in osc_seg_indices:
+            continue
         if seg.end_timing < t0_ms or seg.timing > t1_ms:
             continue
         grp = timing_groups.get(seg.timing_group)
@@ -514,8 +723,9 @@ def chain_segment_travel(
                     peak_vel = v
                 prev_xy = cur_xy
 
-    segs = chain.segments
     for idx in range(len(segs) - 1):
+        if idx in osc_seg_indices and (idx + 1) in osc_seg_indices:
+            continue
         sa, sb = segs[idx], segs[idx + 1]
         if sb.timing <= sa.end_timing:
             continue
@@ -536,3 +746,80 @@ def chain_segment_travel(
             peak_vel = v
 
     return (total_dist, peak_vel)
+
+
+def compute_combo_events(chart: AffChart) -> list[int]:
+    """Compute sorted judgement combo tick timestamps (ms) matching ArcCreate's Hold.cs and Arc.Judgement.cs."""
+    tgs = chart.timing_groups
+    density = chart.timing_point_density_factor if chart.timing_point_density_factor and chart.timing_point_density_factor > 0 else 1.0
+    timings_by_tg: dict[int, list[TimingEvent]] = {}
+    for ev in sorted(chart.timings, key=lambda e: e.timing):
+        timings_by_tg.setdefault(ev.timing_group, []).append(ev)
+
+    def _bpm_at(tg: int, t_ms: int) -> float:
+        evs = timings_by_tg.get(tg) or timings_by_tg.get(0) or []
+        if not evs:
+            return 0.0
+        val = abs(evs[0].bpm)
+        for ev in evs:
+            if ev.timing <= t_ms:
+                val = abs(ev.bpm)
+            else:
+                break
+        return val
+
+    events: list[int] = []
+
+    for tap in chart.taps:
+        grp = tgs.get(tap.timing_group)
+        if grp is not None and grp.is_judged and not grp.is_mine_group:
+            events.append(int(tap.timing))
+
+    for arc in chart.arcs:
+        if not arc.is_trace:
+            continue
+        grp = tgs.get(arc.timing_group)
+        if grp is not None and grp.is_judged and not grp.is_mine_group:
+            for at in arc.arctaps:
+                events.append(int(at.timing))
+
+    for hold in chart.holds:
+        grp = tgs.get(hold.timing_group)
+        if grp is None or not grp.is_judged or grp.is_mine_group:
+            continue
+        dur = hold.end_timing - hold.timing
+        bpm = _bpm_at(hold.timing_group, hold.timing)
+        if dur <= 0 or bpm <= 1e-6:
+            continue
+        step = (60000.0 if bpm >= 255.0 else 30000.0) / bpm / density
+        cnt = int(dur / step)
+        if cnt <= 1:
+            events.append(int(hold.timing))
+        else:
+            total = cnt - 1
+            first = hold.timing + step
+            for k in range(total):
+                events.append(int(round(first + k * step)))
+
+    for chain in build_arc_chains(chart, broken_gap_ms=0, stitch_dashed_slams=False):
+        for seg_idx, seg in enumerate(chain.segments):
+            dur = seg.end_timing - seg.timing
+            if dur <= 0:
+                continue
+            bpm = _bpm_at(seg.timing_group, seg.timing)
+            if bpm <= 1e-6:
+                continue
+            step = (60000.0 if bpm >= 255.0 else 30000.0) / bpm / density
+            total_raw = int(dur / step)
+            # Exact match to ArcCreate: comboModifier = (IsFirstArcOfGroup ? 0 : 1) ^ 1
+            modifier = 1 if seg_idx == 0 else 0
+            if total_raw <= modifier:
+                events.append(int(round(seg.timing + dur * 0.5)))
+            else:
+                total = total_raw - modifier
+                first = seg.timing + modifier * step
+                for k in range(total):
+                    events.append(int(round(first + k * step)))
+
+    events.sort()
+    return events

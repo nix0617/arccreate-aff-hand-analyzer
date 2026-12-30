@@ -1,4 +1,4 @@
-"""Allow invoking the CLI via `python -m aff_hand_analyzer`."""
+"""Module entry point for `python -m aff_hand_analyzer`."""
 
 from aff_hand_analyzer.cli import main
 
